@@ -19,6 +19,47 @@ credentialfiledefault = pathlib.Path.home() / '.rio' / 'credentials'
 apiserver = 'https://ranges.io'
 
 
+class RiocliError(Exception):
+    """A command could not be completed; the message is shown to the user."""
+
+
+def _request(method: str, path: str, token: str, data: str = None) -> str:
+    """Send a request to the Ranges.io API and return the response body.
+
+    Raise RiocliError if the request fails or the server returns an error status.
+
+    Parameters
+    ----------
+    method: str, required
+        The HTTP method, such as GET or PUT
+
+    path: str, required
+        The API path below apiurl, such as /package/{uuid}
+
+    token: str, required
+        The token for author package access.
+
+    data: str, optional
+        The request body
+    """
+
+    url = f'{apiurl}{path}'
+    try:
+        response = requests.request(method, url,
+                                    headers={'Authorization': f'Bearer {token}'},
+                                    data=data)
+    except requests.RequestException as e:
+        raise RiocliError(f'{method} {url} failed: {e}')
+
+    if not response.ok:
+        message = f'{method} {url} returned HTTP {response.status_code} {response.reason}'
+        if response.text:
+            message += f'\n{response.text}'
+        raise RiocliError(message)
+
+    return response.text
+
+
 def _summarizechallenge(challenge):
     """
     Accept a challenge object and make opinionated summary decisions,
@@ -94,29 +135,12 @@ def deletedebriefs(token: str, uuid: str) -> None:
     uuid: str, required
         The Ranges.io package ID
     """
-    p = json.loads(getpackage(token, uuid))
-    if p is None:
-        sys.stderr.write('Invalid response retrieving specified package (network error?)\n')
-        return None
-
-    try:
-        for error in p['errors']:
-            if error['code'] == 'PKGNOTFOUND':
-                sys.stderr.write(f'Package not found for specified package ID ({uuid}).\n')
-            return None
-    except KeyError:
-        # No key `error` in package
-        pass
-
-    # We want to work with the actual package, not the server response data
-    package = p['package']['export']
+    package = _getpackageexport(token, uuid)
     for group in package['groups']:
         for challenge in group['challenges']:
             challenge['debriefs'] = []
 
-    requests.put(f'{apiurl}{apipackage}/{uuid}',
-                 headers={'Authorization': f'Bearer {token}'},
-                 data=json.dumps(package))
+    _request('PUT', f'{apipackage}/{uuid}', token, json.dumps(package))
 
 
 def addpackage(token: str, packagefile: str) -> str:
@@ -132,12 +156,16 @@ def addpackage(token: str, packagefile: str) -> str:
     packagefile: str, required
         The Ranges.io package to upload as a file name
     """
-    package = None
-    with open(packagefile, 'r') as f:
-        package = json.loads(f.read())
+    try:
+        with open(packagefile, 'r') as f:
+            package = json.loads(f.read())
+    except OSError as e:
+        raise RiocliError(f'Cannot read package file {packagefile}: {e.strerror}')
+    except json.JSONDecodeError as e:
+        raise RiocliError(f'Invalid package data in {packagefile}: {e}')
+
     if package is None:
-        sys.stderr.write(f'Invalid package data in {packagefile}.\n')
-        return None
+        raise RiocliError(f'Invalid package data in {packagefile}.')
 
     # Downloading a package from the web UI returns a different format than
     # retrieving the same package from the API. Handle either data format.
@@ -148,13 +176,9 @@ def addpackage(token: str, packagefile: str) -> str:
         pass
 
     if 'groups' not in package.keys():
-        sys.stderr.write(f'Invalid package data in {packagefile} (missing groups key).\n')
-        return None
+        raise RiocliError(f'Invalid package data in {packagefile} (missing groups key).')
 
-    response = requests.post(f'{apiurl}{apipackage}', headers={
-        'Authorization': f'Bearer {token}'}, data=json.dumps(package))
-
-    return response.text
+    return _request('POST', apipackage, token, json.dumps(package))
 
 
 def adddebriefhints(token: str, uuid: str) -> str:
@@ -171,22 +195,7 @@ def adddebriefhints(token: str, uuid: str) -> str:
     uuid: str, required
         The Ranges.io package ID
     """
-    p = json.loads(getpackage(token, uuid))
-    if p is None:
-        sys.stderr.write('Invalid response retrieving specified package (network error?)\n')
-        return None
-
-    try:
-        for error in p['errors']:
-            if error['code'] == 'PKGNOTFOUND':
-                sys.stderr.write(f'Package not found for specified package ID ({uuid}).\n')
-            return None
-    except KeyError:
-        # No key `error` in package
-        pass
-
-    # We want to work with the actual package, not the server response data
-    package = p['package']['export']
+    package = _getpackageexport(token, uuid)
     for group in package['groups']:
         for challenge in group['challenges']:
             briefing = _summarizechallenge(challenge)
@@ -203,11 +212,7 @@ def adddebriefhints(token: str, uuid: str) -> str:
                            'content': briefing}
                 challenge['debriefs'] = [debrief]
 
-    response = requests.put(f'{apiurl}{apipackage}/{uuid}',
-                            headers={'Authorization': f'Bearer {token}'},
-                            data=json.dumps(package))
-
-    return response.text
+    return _request('PUT', f'{apipackage}/{uuid}', token, json.dumps(package))
 
 
 def deletepackage(token: str, uuid: str) -> str:
@@ -223,13 +228,7 @@ def deletepackage(token: str, uuid: str) -> str:
     uuid: str, required
         The Ranges.io package ID
     """
-    response = requests.delete(f'{apiurl}{apipackage}/{uuid}',
-                               headers={'Authorization': f'Bearer {token}'})
-
-    import pdb
-    pdb.set_trace()
-    return response.text
-
+    return _request('DELETE', f'{apipackage}/{uuid}', token)
 
 
 def getpackagelist(token: str) -> str:
@@ -243,9 +242,7 @@ def getpackagelist(token: str) -> str:
         The token for author package access.
     """
 
-    response = requests.get(apiurl + apipackage,
-                            headers={'Authorization': f'Bearer {token}'})
-    return response.text
+    return _request('GET', apipackage, token)
 
 
 def getpermissions(token: str) -> list:
@@ -325,9 +322,34 @@ def getpackage(token: str, uuid: str) -> str:
         The Ranges.io package ID
     """
 
-    response = requests.get(f'{apiurl}{apipackage}/{uuid}',
-                            headers={'Authorization': f'Bearer {token}'})
-    return response.text
+    return _request('GET', f'{apipackage}/{uuid}', token)
+
+
+def _getpackageexport(token: str, uuid: str) -> dict:
+    """Get the package contents for the supplied package id and token
+
+    Return the `export` object holding the package itself, rather than the
+    server response data wrapped around it.
+
+    Raise RiocliError if the server reports the package does not exist.
+
+    Parameters
+    ----------
+    token: str, required
+        The token for author package access.
+
+    uuid: str, required
+        The Ranges.io package ID
+    """
+
+    p = json.loads(getpackage(token, uuid))
+
+    for error in p.get('errors', []):
+        if error['code'] == 'PKGNOTFOUND':
+            raise RiocliError(f'Package not found for specified package ID ({uuid}).')
+        raise RiocliError(f'{error["code"]}: {error.get("message", "")}'.strip())
+
+    return p['package']['export']
 
 
 def printpackage(package: str) -> None:
@@ -376,8 +398,11 @@ def readcredentials(credfile="") -> str:
     if (credfile == ""):
         credfile = credentialfiledefault
 
-    with open(credfile, 'r') as fp:
-        return fp.readline().strip()
+    try:
+        with open(credfile, 'r') as fp:
+            return fp.readline().strip()
+    except OSError as e:
+        raise RiocliError(f'Cannot read credentials file {credfile}: {e.strerror}')
 
 
 def _parser_help(parser):
@@ -643,26 +668,32 @@ def _parse_process():
 
     args = parser.parse_args()
 
-    token = readcredentials()
+    try:
+        token = readcredentials(args.config)
 
-    if args.packagecommand == 'add-debrief-hints':
-        print(adddebriefhints(token, args.packageid))
-    elif args.packagecommand == 'add-package':
-        print(addpackage(token, args.packagefile))
-    elif args.packagecommand == 'list-packages':
-        printpackagelist(getpackagelist(token))
-    elif args.packagecommand == 'list-permissions':
-        printpermissions(getpermissions(token))
-    elif args.packagecommand == 'get-user-identity':
-        printuser(getuser(token))
-    elif args.packagecommand == 'get-package':
-        printpackage(getpackage(token, args.packageid))
-    elif args.packagecommand == 'delete-debriefs':
-        deletedebriefs(token, args.packageid)
-    elif args.packagecommand == 'delete-package':
-        deletepackage(token, args.packageid)
+        if args.packagecommand == 'add-debrief-hints':
+            print(adddebriefhints(token, args.packageid))
+        elif args.packagecommand == 'add-package':
+            print(addpackage(token, args.packagefile))
+        elif args.packagecommand == 'list-packages':
+            printpackagelist(getpackagelist(token))
+        elif args.packagecommand == 'list-permissions':
+            printpermissions(getpermissions(token))
+        elif args.packagecommand == 'get-user-identity':
+            printuser(getuser(token))
+        elif args.packagecommand == 'get-package':
+            printpackage(getpackage(token, args.packageid))
+        elif args.packagecommand == 'delete-debriefs':
+            deletedebriefs(token, args.packageid)
+        elif args.packagecommand == 'delete-package':
+            deletepackage(token, args.packageid)
+    except RiocliError as e:
+        sys.stderr.write(f'{e}\n')
+        return 1
+
+    return 0
 
 
 if __name__ == '__main__':
 
-    _parse_process()
+    sys.exit(_parse_process())
