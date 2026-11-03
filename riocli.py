@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.9"
 # dependencies = [
@@ -17,19 +17,26 @@ apiurl = 'https://ranges.io/api/v1'
 apipackage = '/package'
 credentialfiledefault = pathlib.Path.home() / '.rio' / 'credentials'
 apiserver = 'https://ranges.io'
+debug = False
+debrieftitle = 'Answers and Hints'
 
 
 class RiocliError(Exception):
     """A command could not be completed; the message is shown to the user."""
 
 
-def _request(method: str, path: str, token: str, data: str = None) -> str:
+def _request(operation: str, method: str, path: str, token: str, data: str = None) -> str:
     """Send a request to the Ranges.io API and return the response body.
 
-    Raise RiocliError if the request fails or the server returns an error status.
+    Raise RiocliError if the request fails or the server returns invalid data or an error.
+    Error messages follow the AWS CLI format, naming the operation rather than the URL;
+    use --debug to see the request and response.
 
     Parameters
     ----------
+    operation: str, required
+        The API operation name for error messages, such as GetPackage
+
     method: str, required
         The HTTP method, such as GET or PUT
 
@@ -44,20 +51,89 @@ def _request(method: str, path: str, token: str, data: str = None) -> str:
     """
 
     url = f'{apiurl}{path}'
+    if debug:
+        sys.stderr.write(f'DEBUG: {operation}: {method} {url}\n')
     try:
         response = requests.request(method, url,
                                     headers={'Authorization': f'Bearer {token}'},
-                                    data=data)
+                                    data=data, timeout=(10, 60))
+    except requests.ConnectTimeout:
+        raise RiocliError(f'Connect timeout on endpoint URL: "{url}"')
+    except requests.ReadTimeout:
+        raise RiocliError(f'Read timeout on endpoint URL: "{url}"')
+    except requests.ConnectionError:
+        raise RiocliError(f'Could not connect to the endpoint URL: "{url}"')
     except requests.RequestException as e:
-        raise RiocliError(f'{method} {url} failed: {e}')
+        raise RiocliError(f'An error occurred when calling the {operation} operation: {e}')
 
-    if not response.ok:
-        message = f'{method} {url} returned HTTP {response.status_code} {response.reason}'
-        if response.text:
-            message += f'\n{response.text}'
-        raise RiocliError(message)
+    if debug:
+        sys.stderr.write(f'DEBUG: HTTP {response.status_code} {response.reason}\n{response.text}\n')
+
+    # Error responses carry an `errors` list; report it in preference to the HTTP status.
+    if not 200 <= response.status_code < 300:
+        try:
+            messages = [_errormessage(operation, error) for error in json.loads(response.text)['errors']]
+        except (ValueError, TypeError, KeyError, AttributeError):
+            messages = []
+        if not messages:
+            messages = [f'An error occurred ({response.status_code}) when calling the {operation} operation: '
+                        f'{response.reason}']
+        raise RiocliError('\n'.join(messages))
+
+    # Write requests may succeed without returning a response body.
+    if not response.text.strip() and method != 'GET':
+        return response.text
+
+    invalid = f'Invalid response when calling the {operation} operation'
+    try:
+        responsedata = json.loads(response.text)
+    except json.JSONDecodeError as e:
+        raise RiocliError(f'{invalid}: {e}')
+
+    if not isinstance(responsedata, dict):
+        raise RiocliError(f'{invalid} (expected a JSON object).')
+
+    errors = responsedata.get('errors', [])
+    if not isinstance(errors, list):
+        raise RiocliError(f'{invalid} (errors must be a list).')
+    for error in errors:
+        if not isinstance(error, dict):
+            raise RiocliError(f'{invalid} (error must be an object).')
+    if errors:
+        raise RiocliError('\n'.join(_errormessage(operation, error) for error in errors))
 
     return response.text
+
+
+def _errormessage(operation: str, error: dict) -> str:
+    """Format one API error object the way the AWS CLI reports service errors.
+
+    Schema validation errors name the offending field in metadata.field.pointer;
+    append it so the user can find the problem in the package.
+    """
+    code = error.get('code', 'Unknown')
+    detail = error.get('detail') or error.get('title', '')
+    message = f'An error occurred ({code}) when calling the {operation} operation: {detail}'.strip()
+    field = (error.get('metadata') or {}).get('field') or {}
+    if field.get('pointer'):
+        message += f' (at {field["pointer"]})'
+    return message
+
+
+def _validatepackage(package: dict) -> None:
+    """Check the package structure before uploading or changing its contents."""
+    if not isinstance(package, dict):
+        raise RiocliError('Package must be a JSON object.')
+    if not isinstance(package.get('groups'), list):
+        raise RiocliError('Package groups must be a list.')
+    for group in package['groups']:
+        if not isinstance(group, dict) or not isinstance(group.get('challenges'), list):
+            raise RiocliError('Each package group must contain a challenges list.')
+        for challenge in group['challenges']:
+            if not isinstance(challenge, dict):
+                raise RiocliError('Each challenge must be a JSON object.')
+            if 'debriefs' in challenge and not isinstance(challenge['debriefs'], list):
+                raise RiocliError('Challenge debriefs must be a list.')
 
 
 def _summarizechallenge(challenge):
@@ -74,7 +150,7 @@ def _summarizechallenge(challenge):
     # challengebriefing = f'{challenge["briefing"]}'
 
     challengeanswers = ''
-    for answer in challenge['answer']['answers']:
+    for answer in challenge.get('answer', {}).get('answers', []):
         # Sometimes answer['value'] is an empty string
         if answer['correct'] and answer['value']:
             # Ranges.io doesn't store the flag in flag format;
@@ -86,7 +162,7 @@ def _summarizechallenge(challenge):
     challengeanswers = challengeanswers[:-2]
 
     challengehints = ''
-    for hint in challenge['hints']['options']:
+    for hint in challenge.get('hints', {}).get('options', []):
         challengehints += f"{hint['title']} -- {hint['content']}\n\n"
     challengehints = challengehints[:-1]
 
@@ -121,6 +197,20 @@ def _summarizechallenge(challenge):
     return debrief.replace('\r\n', '\n')
 
 
+def _isgenerateddebrief(debrief: dict) -> bool:
+    """Return True if add-debrief-hints generated the debrief.
+
+    Earlier versions titled the debrief `Debrief: {briefing}`; match those by the
+    title prefix and the generated `## Answer(s)` content so they are updated too.
+    """
+    if not isinstance(debrief, dict):
+        return False
+    title = debrief.get('title', '')
+    if title == debrieftitle:
+        return True
+    return title.startswith('Debrief: ') and debrief.get('content', '').lstrip().startswith('## Answer(s)')
+
+
 def deletedebriefs(token: str, uuid: str) -> None:
     """Retrieve the Ranges.io package using token and uuid and modify the JSON
     to remove debrief fields.
@@ -140,7 +230,7 @@ def deletedebriefs(token: str, uuid: str) -> None:
         for challenge in group['challenges']:
             challenge['debriefs'] = []
 
-    _request('PUT', f'{apipackage}/{uuid}', token, json.dumps(package))
+    _request('UpdatePackage', 'PUT', f'{apipackage}/{uuid}', token, json.dumps(package))
 
 
 def addpackage(token: str, packagefile: str) -> str:
@@ -157,35 +247,31 @@ def addpackage(token: str, packagefile: str) -> str:
         The Ranges.io package to upload as a file name
     """
     try:
-        with open(packagefile, 'r') as f:
+        with open(packagefile, 'r', encoding='utf-8') as f:
             package = json.loads(f.read())
     except OSError as e:
         raise RiocliError(f'Cannot read package file {packagefile}: {e.strerror}')
-    except json.JSONDecodeError as e:
+    except (json.JSONDecodeError, UnicodeError) as e:
         raise RiocliError(f'Invalid package data in {packagefile}: {e}')
-
-    if package is None:
-        raise RiocliError(f'Invalid package data in {packagefile}.')
 
     # Downloading a package from the web UI returns a different format than
     # retrieving the same package from the API. Handle either data format.
+    if isinstance(package, dict) and isinstance(package.get('package'), dict):
+        package = package['package'].get('export')
+
     try:
-        if ('groups' in package['package']['export'].keys()):
-            package = package['package']['export']
-    except KeyError:
-        pass
+        _validatepackage(package)
+    except RiocliError as e:
+        raise RiocliError(f'Invalid package data in {packagefile}: {e}')
 
-    if 'groups' not in package.keys():
-        raise RiocliError(f'Invalid package data in {packagefile} (missing groups key).')
-
-    return _request('POST', apipackage, token, json.dumps(package))
+    return _request('AddPackage', 'POST', apipackage, token, json.dumps(package))
 
 
 def adddebriefhints(token: str, uuid: str) -> str:
     """Retrieve the Ranges.io package using token and uuid and modify the JSON
-    to replace debrief field with question, answer, and hints.
+    to add or update a debrief with answers and hints while preserving other debriefs.
 
-    Return modified JSON
+    Return the server response
 
     Parameters
     ----------
@@ -198,21 +284,32 @@ def adddebriefhints(token: str, uuid: str) -> str:
     package = _getpackageexport(token, uuid)
     for group in package['groups']:
         for challenge in group['challenges']:
-            briefing = _summarizechallenge(challenge)
+            # Challenges that point to another challenge have no answers or debriefs of their own
+            if 'pointsTo' in challenge:
+                continue
 
-            # If the briefing includes at least an `Answer` string, then make it the debrief
-            if ('Answer' in briefing):
-
-                # Debrief titles can't be mroe than 250 characters
-                title = f'Debrief: {challenge["briefing"]}'
-                title = title[0:250]
-
-                debrief = {'title': title,
+            # Only generate a debrief when the challenge has at least one answer
+            content = _summarizechallenge(challenge)
+            debrief = None
+            if '## Answer(s)' in content:
+                debrief = {'title': debrieftitle,
                            'activationMode': 'Any correct answer',
-                           'content': briefing}
-                challenge['debriefs'] = [debrief]
+                           'content': content}
 
-    return _request('PUT', f'{apipackage}/{uuid}', token, json.dumps(package))
+            # Replace the generated debrief in place, leaving hand-written debriefs untouched
+            debriefs = []
+            for existing in challenge.get('debriefs', []):
+                if not _isgenerateddebrief(existing):
+                    debriefs.append(existing)
+                elif debrief:
+                    debriefs.append(debrief)
+                    debrief = None
+            if debrief:
+                debriefs.append(debrief)
+            if debriefs or 'debriefs' in challenge:
+                challenge['debriefs'] = debriefs
+
+    return _request('UpdatePackage', 'PUT', f'{apipackage}/{uuid}', token, json.dumps(package))
 
 
 def deletepackage(token: str, uuid: str) -> str:
@@ -228,7 +325,7 @@ def deletepackage(token: str, uuid: str) -> str:
     uuid: str, required
         The Ranges.io package ID
     """
-    return _request('DELETE', f'{apipackage}/{uuid}', token)
+    return _request('DeletePackage', 'DELETE', f'{apipackage}/{uuid}', token)
 
 
 def getpackagelist(token: str) -> str:
@@ -242,7 +339,7 @@ def getpackagelist(token: str) -> str:
         The token for author package access.
     """
 
-    return _request('GET', apipackage, token)
+    return _request('ListPackages', 'GET', apipackage, token)
 
 
 def getpermissions(token: str) -> list:
@@ -257,6 +354,8 @@ def getpermissions(token: str) -> list:
     """
 
     packagedata = json.loads(getpackagelist(token))
+    if not isinstance(packagedata.get('permissions'), list):
+        raise RiocliError('Invalid permissions response (missing permissions list).')
     return packagedata['permissions']
 
 
@@ -275,7 +374,7 @@ def printpermissions(permissions: list) -> None:
         print(permission)
 
 
-def getuser(token: str) -> list:
+def getuser(token: str) -> dict:
     """Get the Ranges.io user for the specified token.
 
     Return the user details associated with the specified token.
@@ -287,7 +386,14 @@ def getuser(token: str) -> list:
     """
 
     packagedata = json.loads(getpackagelist(token))
-    return packagedata['request']['requester']
+    request = packagedata.get('request')
+    if not isinstance(request, dict) or not isinstance(request.get('requester'), dict):
+        raise RiocliError('Invalid user response (missing requester object).')
+    user = request['requester']
+    for field in ['displayName', 'realName', 'email', 'id']:
+        if field not in user:
+            raise RiocliError(f'Invalid user response (missing {field}).')
+    return user
 
 
 def printuser(user: dict) -> None:
@@ -322,7 +428,7 @@ def getpackage(token: str, uuid: str) -> str:
         The Ranges.io package ID
     """
 
-    return _request('GET', f'{apipackage}/{uuid}', token)
+    return _request('GetPackage', 'GET', f'{apipackage}/{uuid}', token)
 
 
 def _getpackageexport(token: str, uuid: str) -> dict:
@@ -331,7 +437,7 @@ def _getpackageexport(token: str, uuid: str) -> dict:
     Return the `export` object holding the package itself, rather than the
     server response data wrapped around it.
 
-    Raise RiocliError if the server reports the package does not exist.
+    Raise RiocliError if the server returns an invalid package.
 
     Parameters
     ----------
@@ -344,12 +450,11 @@ def _getpackageexport(token: str, uuid: str) -> dict:
 
     p = json.loads(getpackage(token, uuid))
 
-    for error in p.get('errors', []):
-        if error['code'] == 'PKGNOTFOUND':
-            raise RiocliError(f'Package not found for specified package ID ({uuid}).')
-        raise RiocliError(f'{error["code"]}: {error.get("message", "")}'.strip())
-
-    return p['package']['export']
+    if not isinstance(p.get('package'), dict):
+        raise RiocliError('Invalid package response (missing package object).')
+    package = p['package'].get('export')
+    _validatepackage(package)
+    return package
 
 
 def printpackage(package: str) -> None:
@@ -359,7 +464,7 @@ def printpackage(package: str) -> None:
 
     Parameters
     ----------
-    packagee: str, required
+    package: str, required
         The JSON data from the /package/{UUID} API endpoint, retrieved by getpackage()
     """
     print(json.dumps(json.loads(package), indent=4))
@@ -379,7 +484,11 @@ def printpackagelist(response: str) -> None:
     """
 
     packagedata = json.loads(response)
+    if not isinstance(packagedata.get('packages'), list):
+        raise RiocliError('Invalid package list response (missing packages list).')
     for package in packagedata['packages']:
+        if not isinstance(package, dict) or 'id' not in package or 'name' not in package:
+            raise RiocliError('Invalid package list response (package must have an id and name).')
         print(f'{package["id"]} -- {package["name"]}')
 
 
@@ -399,10 +508,16 @@ def readcredentials(credfile="") -> str:
         credfile = credentialfiledefault
 
     try:
-        with open(credfile, 'r') as fp:
-            return fp.readline().strip()
+        with open(credfile, 'r', encoding='utf-8') as fp:
+            token = fp.readline().strip()
     except OSError as e:
         raise RiocliError(f'Cannot read credentials file {credfile}: {e.strerror}')
+    except UnicodeError as e:
+        raise RiocliError(f'Invalid credentials file {credfile}: {e}')
+
+    if not token:
+        raise RiocliError(f'Credentials file {credfile} does not contain an API token.')
+    return token
 
 
 def _parser_help(parser):
@@ -427,7 +542,7 @@ SYNOPSIS
 
        riocli [options] <command> [parameters]
 
-       Use riocli <command> help for information on a  specific  command.  The
+       Use riocli <command> help for information on a specific command. The
        synopsis for each command shows its parameters and their usage. Optional
        parameters are shown in square brackets.
 
@@ -441,6 +556,10 @@ OPTIONS
        Specify an Ranges.io credentials file with the API token. Defaults to
        ~/.rio/credentials.
 
+       --debug (boolean)
+
+       Write each API request and response to stderr.
+
 AVAILABLE SERVICES
 
        o add-debrief-hints
@@ -448,7 +567,6 @@ AVAILABLE SERVICES
        o get-package
        o add-package
        o get-user-identity
-       o help
        o list-packages
        o list-permissions
 """
@@ -532,20 +650,19 @@ def _parser_adddebriefhints_help(parser):
     return f"""
 DESCRIPTION
 
-        add-debrief-hints will add a debrief for successfully-answered
-        questions. Existing debriefs are not modified (use delete-debriefs if
-        you want to purge and create debrief hints as the only debrief for each
-        question.
+        add-debrief-hints will add a debrief listing the answers and hints for
+        each question, shown after any correct answer. Run it again after
+        changing answers or hints to update the debrief in place. Other
+        debriefs are preserved. Use delete-debriefs to remove all debriefs.
 
-        By default, add-debrief-hints will display the debrief using the following format:
-
-        Debrief: {{debrief-title}}
+        The generated debrief is titled "Answers and Hints" and uses the
+        following format:
 
         ## Answer(s)
 
         {{answers}}
 
-        ## Hints(s)
+        ## Hint(s)
 
         Hint 1 -- {{hint1}}
 
@@ -582,21 +699,52 @@ EXAMPLE
 
 
 def _parser_listpermissions_help(parser):
-    return """
-    TODO
+    return f"""
+DESCRIPTION
+
+        list-permissions will display the permissions granted to the calling
+        token, one per line.
+
+USAGE
+
+        {parser.format_usage()}
+
+EXAMPLE
+
+        riocli list-permissions
+
 """
 
 
 def _parser_getuseridentity_help(parser):
-    return """
-    TODO
+    return f"""
+DESCRIPTION
+
+        get-user-identity will display the username, full name, email address,
+        and ID associated with the calling token.
+
+USAGE
+
+        {parser.format_usage()}
+
+EXAMPLE
+
+        riocli get-user-identity
+
 """
 
 
 class RiocliParser(argparse.ArgumentParser):
     def error(self, message):
-        # sys.stderr.write(f'ERROR: {message}\n')
-        self.print_help()
+        # Match the AWS CLI: short usage, a pointer to help, then the error
+        sys.stderr.write(f"""usage: riocli [options] <command> [parameters]
+To see help text, you can run:
+
+  riocli help
+  riocli <command> help
+
+riocli: error: {message}
+""")
         sys.exit(2)
 
 
@@ -606,14 +754,13 @@ def _parse_process():
 
     # These are core arguments to riocli
     parser.add_argument('-c', '--config', type=str)
+    parser.add_argument('--debug', action='store_true')
     # TODO
     # parser.add_argument('-u','--endpoint-url', type=str, nargs='?', const=apiserver)
-    # parser.add_argument('--debug', action='store_true')
     parser.set_defaults(config=credentialfiledefault)
-    parser.epilog = _parser_help(parser)
 
     # Add the subparser for riocli package commands
-    packagesubparser = parser.add_subparsers(dest='packagecommand')
+    packagesubparser = parser.add_subparsers(dest='command', required=True)
 
     # add-debrief-hints
     parser_adddebriefhints = packagesubparser.add_parser('add-debrief-hints',
@@ -660,32 +807,36 @@ def _parse_process():
                                                          formatter_class=argparse.RawTextHelpFormatter)
     parser_getuseridentity.epilog = _parser_getuseridentity_help(parser_getuseridentity)
 
-    # Override the default argparse behavior to show nothing when run without
-    # arguments; instead, we show the default argparse `--help` output
-    if (len(sys.argv) == 1):
-        parser.print_usage()
-        sys.exit(0)
+    parser.epilog = _parser_help(parser)
 
-    args = parser.parse_args()
+    # Like the AWS CLI, accept `riocli help` and `riocli <command> help`
+    argv = sys.argv[1:]
+    if argv and argv[-1] == 'help':
+        argv[-1] = '--help'
+
+    args = parser.parse_args(argv)
+
+    global debug
+    debug = args.debug
 
     try:
         token = readcredentials(args.config)
 
-        if args.packagecommand == 'add-debrief-hints':
+        if args.command == 'add-debrief-hints':
             print(adddebriefhints(token, args.packageid))
-        elif args.packagecommand == 'add-package':
+        elif args.command == 'add-package':
             print(addpackage(token, args.packagefile))
-        elif args.packagecommand == 'list-packages':
+        elif args.command == 'list-packages':
             printpackagelist(getpackagelist(token))
-        elif args.packagecommand == 'list-permissions':
+        elif args.command == 'list-permissions':
             printpermissions(getpermissions(token))
-        elif args.packagecommand == 'get-user-identity':
+        elif args.command == 'get-user-identity':
             printuser(getuser(token))
-        elif args.packagecommand == 'get-package':
+        elif args.command == 'get-package':
             printpackage(getpackage(token, args.packageid))
-        elif args.packagecommand == 'delete-debriefs':
+        elif args.command == 'delete-debriefs':
             deletedebriefs(token, args.packageid)
-        elif args.packagecommand == 'delete-package':
+        elif args.command == 'delete-package':
             deletepackage(token, args.packageid)
     except RiocliError as e:
         sys.stderr.write(f'{e}\n')
