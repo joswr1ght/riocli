@@ -3,14 +3,20 @@
 # requires-python = ">=3.9"
 # dependencies = [
 #     "requests",
+#     "jsonschema>=4.18",
 # ]
 # ///
 
 import sys
+import os
 import json
 import pathlib
 import argparse
+from datetime import datetime, timezone
 import requests
+import jsonschema
+from referencing import Registry
+from referencing.exceptions import NoSuchResource, Unresolvable
 
 
 apiurl = 'https://ranges.io/api/v1'
@@ -136,6 +142,118 @@ def _validatepackage(package: dict) -> None:
                 raise RiocliError('Challenge debriefs must be a list.')
 
 
+def readpackagefile(packagefile: str, validate: bool = True) -> dict:
+    """Read a raw package export or the full API response envelope."""
+    try:
+        with open(packagefile, 'r', encoding='utf-8') as f:
+            package = json.load(f)
+    except OSError as e:
+        raise RiocliError(f'Cannot read package file {packagefile}: {e.strerror}')
+    except (json.JSONDecodeError, UnicodeError) as e:
+        raise RiocliError(f'Invalid package data in {packagefile}: {e}')
+
+    if isinstance(package, dict) and isinstance(package.get('package'), dict):
+        package = package['package'].get('export')
+    if validate:
+        try:
+            _validatepackage(package)
+        except RiocliError as e:
+            raise RiocliError(f'Invalid package data in {packagefile}: {e}')
+    return package
+
+
+def _readschema(schemafile: str = None):
+    """Load a recognized JSON Schema without downloading documentation."""
+    path = pathlib.Path(schemafile) if schemafile is not None else (
+        pathlib.Path(__file__).resolve().parent / 'schema' / 'package.schema.v2.json')
+    try:
+        with path.open('r', encoding='utf-8') as f:
+            schema = json.load(f)
+    except OSError as e:
+        guidance = ''
+        if schemafile is None:
+            guidance = (' Download the package JSON Schema from https://ranges.io/development '
+                        'and save it there, or specify --schema-file FILE.')
+        raise RiocliError(f'Cannot read schema file {path}: {e.strerror}.{guidance}')
+    except (json.JSONDecodeError, UnicodeError) as e:
+        raise RiocliError(f'Invalid JSON in schema file {path}: {e}')
+
+    if not isinstance(schema, dict) or not isinstance(schema.get('$schema'), str):
+        raise RiocliError(f'Invalid schema file {path}: expected a JSON Schema with a declared $schema draft, '
+                          'not the OpenAPI document.')
+    validator = jsonschema.validators.validator_for(schema, default=None)
+    if validator is None:
+        raise RiocliError(f'Unsupported schema draft in {path}: {schema["$schema"]}')
+    try:
+        validator.check_schema(schema)
+    except jsonschema.exceptions.SchemaError as e:
+        raise RiocliError(f'Invalid schema file {path}: {e.message}')
+    return schema, validator
+
+
+def _noremotereference(uri):
+    """Prevent schema validation from retrieving external resources."""
+    raise NoSuchResource(ref=uri)
+
+
+def _semanticerrors(package: dict) -> list:
+    """Check IDs and pointer targets after schema validation succeeds."""
+    errors = []
+    groupids = set()
+    challenges = {}
+    pointers = []
+    for groupindex, group in enumerate(package['groups']):
+        grouppath = f'groups.{groupindex}'
+        groupid = group.get('id')
+        if not isinstance(groupid, str):
+            errors.append(f'Group ID must be a string (at {grouppath}.id)')
+        elif groupid in groupids:
+            errors.append(f'Duplicate group ID {groupid!r} (at {grouppath}.id)')
+        else:
+            groupids.add(groupid)
+        for challengeindex, challenge in enumerate(group['challenges']):
+            path = f'{grouppath}.challenges.{challengeindex}'
+            challengeid = challenge.get('id')
+            if not isinstance(challengeid, str):
+                errors.append(f'Challenge ID must be a string (at {path}.id)')
+            elif challengeid in challenges:
+                errors.append(f'Duplicate challenge ID {challengeid!r} (at {path}.id)')
+            else:
+                challenges[challengeid] = challenge
+            if 'pointsTo' in challenge:
+                pointers.append((path, challenge['pointsTo']))
+    for path, target in pointers:
+        if not isinstance(target, str):
+            errors.append(f'Pointer target must be a string (at {path}.pointsTo)')
+        elif target not in challenges:
+            errors.append(f'Pointer target {target!r} does not exist (at {path}.pointsTo)')
+        elif 'pointsTo' in challenges[target]:
+            errors.append(f'Pointer target {target!r} is another pointer (at {path}.pointsTo)')
+    return errors
+
+
+def validatepackage(packagefile: str, schemafile: str = None) -> dict:
+    """Validate a local export with the author-supplied schema and known ID rules."""
+    package = readpackagefile(packagefile, validate=False)
+    schema, validator = _readschema(schemafile)
+    try:
+        errors = []
+        checker = validator(schema, registry=Registry(retrieve=_noremotereference),
+                            format_checker=jsonschema.FormatChecker())
+        for error in checker.iter_errors(package):
+            path = '.'.join(str(part) for part in error.absolute_path) or '$'
+            errors.append(f'{error.message} (at {path})')
+    except Unresolvable as e:
+        raise RiocliError(f'Cannot resolve schema reference {e.ref!r}; external references are not downloaded.')
+    if errors:
+        raise RiocliError('Package validation failed:\n' + '\n'.join(errors))
+    _validatepackage(package)
+    errors = _semanticerrors(package)
+    if errors:
+        raise RiocliError('Package validation failed:\n' + '\n'.join(errors))
+    return package
+
+
 def _summarizechallenge(challenge):
     """
     Accept a challenge object and make opinionated summary decisions,
@@ -146,24 +264,33 @@ def _summarizechallenge(challenge):
     challenge: str, required
         The challenge object from the package
     """
-    # challengetitle = f'{group["name"]} - {challenge["longTitle"]}'
-    # challengebriefing = f'{challenge["briefing"]}'
+    answeroptions = challenge.get('answer', {})
+    mode = answeroptions.get('mode')
+    if 'answer' in answeroptions:
+        answers = [answeroptions['answer']]
+    else:
+        answers = [answer.get('value') for answer in answeroptions.get('answers', []) if answer.get('correct')]
 
-    challengeanswers = ''
-    for answer in challenge.get('answer', {}).get('answers', []):
-        # Sometimes answer['value'] is an empty string
-        if answer['correct'] and answer['value']:
-            # Ranges.io doesn't store the flag in flag format;
-            # reconstruct flag format for player
-            if challenge['answer']['mode'] == 'Prefixed':
-                challengeanswers += f"* {challenge['answer']['prefix']}{{{answer['value']}}}, "
+    formattedanswers = []
+    if mode != 'Acknowledged':
+        for answer in answers:
+            # Empty text is not a useful answer, but integer zero is valid.
+            if answer is None or answer == '':
+                continue
+            if mode == 'Prefixed':
+                formattedanswers.append(f"* {answeroptions.get('prefix', '')}{{{answer}}}")
+            elif mode == 'Regex':
+                formattedanswers.append(f'* Regex pattern: `{answer}`')
             else:
-                challengeanswers += f"* {answer['value']}, "
-    challengeanswers = challengeanswers[:-2]
+                formattedanswers.append(f'* {answer}')
+    challengeanswers = '\n'.join(formattedanswers)
 
     challengehints = ''
     for hint in challenge.get('hints', {}).get('options', []):
-        challengehints += f"{hint['title']} -- {hint['content']}\n\n"
+        challengehints += hint['title']
+        if hint.get('content'):
+            challengehints += f" -- {hint['content']}"
+        challengehints += '\n\n'
     challengehints = challengehints[:-1]
 
     if challengeanswers and challengehints:
@@ -183,7 +310,6 @@ def _summarizechallenge(challenge):
 {challengeanswers}
 """
     elif challengehints and not challengeanswers:
-        # I don't think there will be a time when there are hints but no answer /shrug
         debrief = f"""
 ## Hint(s)
 
@@ -211,6 +337,24 @@ def _isgenerateddebrief(debrief: dict) -> bool:
     return title.startswith('Debrief: ') and debrief.get('content', '').lstrip().startswith('## Answer(s)')
 
 
+def _backuppackage(package: dict, uuid: str) -> pathlib.Path:
+    """Save the unmodified export before a PUT; a failed backup prevents the write."""
+    if not uuid or pathlib.Path(uuid).name != uuid or '\\' in uuid or uuid in ('.', '..'):
+        raise RiocliError('Cannot back up package: invalid package ID for the backup filename.')
+    directory = pathlib.Path.home() / '.rio' / 'backups'
+    timestamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
+    backupfile = directory / f'{uuid}-{timestamp}.json'
+    try:
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with open(backupfile, 'x', encoding='utf-8', opener=lambda path, flags: os.open(path, flags, 0o600)) as backup:
+            json.dump(package, backup, indent=4)
+            backup.write('\n')
+    except (OSError, UnicodeError, TypeError, ValueError) as e:
+        raise RiocliError(f'Cannot write package backup {backupfile}: {e}')
+    sys.stderr.write(f'Backup saved to {backupfile}\n')
+    return backupfile
+
+
 def deletedebriefs(token: str, uuid: str) -> None:
     """Retrieve the Ranges.io package using token and uuid and modify the JSON
     to remove debrief fields.
@@ -225,7 +369,8 @@ def deletedebriefs(token: str, uuid: str) -> None:
     uuid: str, required
         The Ranges.io package ID
     """
-    package = _getpackageexport(token, uuid)
+    package = _getpackageexport(token, uuid, edit=True)
+    _backuppackage(package, uuid)
     for group in package['groups']:
         for challenge in group['challenges']:
             challenge['debriefs'] = []
@@ -246,24 +391,7 @@ def addpackage(token: str, packagefile: str) -> str:
     packagefile: str, required
         The Ranges.io package to upload as a file name
     """
-    try:
-        with open(packagefile, 'r', encoding='utf-8') as f:
-            package = json.loads(f.read())
-    except OSError as e:
-        raise RiocliError(f'Cannot read package file {packagefile}: {e.strerror}')
-    except (json.JSONDecodeError, UnicodeError) as e:
-        raise RiocliError(f'Invalid package data in {packagefile}: {e}')
-
-    # Downloading a package from the web UI returns a different format than
-    # retrieving the same package from the API. Handle either data format.
-    if isinstance(package, dict) and isinstance(package.get('package'), dict):
-        package = package['package'].get('export')
-
-    try:
-        _validatepackage(package)
-    except RiocliError as e:
-        raise RiocliError(f'Invalid package data in {packagefile}: {e}')
-
+    package = readpackagefile(packagefile)
     return _request('AddPackage', 'POST', apipackage, token, json.dumps(package))
 
 
@@ -281,7 +409,8 @@ def adddebriefhints(token: str, uuid: str) -> str:
     uuid: str, required
         The Ranges.io package ID
     """
-    package = _getpackageexport(token, uuid)
+    package = _getpackageexport(token, uuid, edit=True)
+    _backuppackage(package, uuid)
     for group in package['groups']:
         for challenge in group['challenges']:
             # Challenges that point to another challenge have no answers or debriefs of their own
@@ -312,6 +441,98 @@ def adddebriefhints(token: str, uuid: str) -> str:
     return _request('UpdatePackage', 'PUT', f'{apipackage}/{uuid}', token, json.dumps(package))
 
 
+def _listids(items: list):
+    """Return the item IDs if every item is an object with a unique scalar ID, otherwise None."""
+    ids = [item.get('id') if isinstance(item, dict) else None for item in items]
+    if not ids or not all(isinstance(i, (str, int)) and not isinstance(i, bool) for i in ids) or \
+            len(set(ids)) != len(ids):
+        return None
+    return ids
+
+
+def _packagedifferences(remote, local, path='') -> list:
+    """Describe changed field paths without printing answer values."""
+    changes = []
+    if isinstance(remote, dict) and isinstance(local, dict):
+        for key in sorted(remote.keys() | local.keys()):
+            field = f'{path}.{key}' if path else key
+            if key not in remote:
+                changes.append(f'Added: {field}')
+            elif key not in local:
+                changes.append(f'Removed: {field}')
+            else:
+                changes.extend(_packagedifferences(remote[key], local[key], field))
+    elif isinstance(remote, list) and isinstance(local, list) and \
+            _listids(remote) is not None and _listids(local) is not None:
+        # Match items by ID so an insertion does not report every later item as changed
+        remoteids, localids = _listids(remote), _listids(local)
+        for index, itemid in enumerate(localids):
+            field = f'{path}.{index}'
+            if itemid not in remoteids:
+                changes.append(f'Added: {field} (id {itemid!r})')
+            else:
+                changes.extend(_packagedifferences(remote[remoteids.index(itemid)], local[index], field))
+        for index, itemid in enumerate(remoteids):
+            if itemid not in localids:
+                changes.append(f'Removed: {path}.{index} (id {itemid!r})')
+        if [i for i in remoteids if i in localids] != [i for i in localids if i in remoteids]:
+            changes.append(f'Reordered: {path}')
+    elif isinstance(remote, list) and isinstance(local, list):
+        for index in range(max(len(remote), len(local))):
+            field = f'{path}.{index}'
+            if index >= len(remote):
+                changes.append(f'Added: {field}')
+            elif index >= len(local):
+                changes.append(f'Removed: {field}')
+            else:
+                changes.extend(_packagedifferences(remote[index], local[index], field))
+    elif type(remote) is not type(local) or remote != local:
+        changes.append(f'Changed: {path or "package"}')
+    return changes
+
+
+def updatepackage(token: str, uuid: str, packagefile: str, schemafile=None, dryrun=False):
+    """Validate, compare, back up, and replace a complete remote package.
+
+    Return the freshly retrieved stored response, or None for a dry run or when
+    nothing changed. A PUT is never retried, including when the service may have accepted it.
+    """
+    package = validatepackage(packagefile, schemafile)
+    remote = json.loads(getpackage(token, uuid))
+    summary = remote.get('package')
+    if not isinstance(summary, dict):
+        raise RiocliError('Invalid package response (missing package object).')
+    if not isinstance(summary.get('status'), str) or not summary['status']:
+        raise RiocliError('Invalid package response (missing package status).')
+    if summary['status'] == 'archived':
+        raise RiocliError(f'Cannot update archived package {uuid}.')
+    _requireedit(remote, uuid)
+    original = summary.get('export')
+    _validatepackage(original)
+    changes = _packagedifferences(original, package)
+    # Skip the write entirely; a PUT lets the server renumber IDs and drop empty fields
+    if not changes:
+        print('No differences found; the package was not replaced.')
+        return None
+    print('\n'.join(changes))
+    if dryrun:
+        print('Dry run: no backup or replacement was written.')
+        return None
+
+    _backuppackage(original, uuid)
+    _request('UpdatePackage', 'PUT', f'{apipackage}/{uuid}', token, json.dumps(package))
+    try:
+        stored = getpackage(token, uuid)
+        result = json.loads(stored).get('package')
+        if not isinstance(result, dict) or not isinstance(result.get('status'), str) or not result['status']:
+            raise RiocliError('Invalid package response (missing package status).')
+        _validatepackage(result.get('export'))
+    except RiocliError as e:
+        raise RiocliError(f'Package {uuid} was replaced, but verification failed: {e}. '
+                          'Retrieve it with export-package before making another replacement.')
+    return stored
+
+
 def deletepackage(token: str, uuid: str) -> str:
     """Delete the package specified by UUID.
 
@@ -328,18 +549,56 @@ def deletepackage(token: str, uuid: str) -> str:
     return _request('DeletePackage', 'DELETE', f'{apipackage}/{uuid}', token)
 
 
-def getpackagelist(token: str) -> str:
+def getpackagelist(token: str, orderby: str = 'name', orderdirection: str = 'asc') -> str:
     """Get the list of Ranges.io packages for the supplied token
 
-    Request and return the JSON for the package list endpoint.
+    Request every page and return one JSON response containing all packages.
 
     Parameters
     ----------
     token: str, required
         The token for author package access.
+
+    orderby: str, optional
+        The sort field: id, name, created_at, or updated_at
+
+    orderdirection: str, optional
+        The sort direction: asc or desc
     """
 
-    return _request('ListPackages', 'GET', apipackage, token)
+    page = 1
+    requestedpages = set()
+    returnedpages = set()
+    result = None
+    while page not in requestedpages:
+        requestedpages.add(page)
+        path = f'{apipackage}?limit=1000&page={page}&orderBy={orderby}&orderDirection={orderdirection}'
+        data = json.loads(_request('ListPackages', 'GET', path, token))
+        if not isinstance(data.get('packages'), list):
+            raise RiocliError('Invalid package list response (missing packages list).')
+        request = data.get('request', {})
+        if not isinstance(request, dict):
+            raise RiocliError('Invalid package list response (request must be an object).')
+        pagination = request.get('pagination', {})
+        if not isinstance(pagination, dict):
+            raise RiocliError('Invalid package list response (pagination must be an object).')
+        returnedpage = pagination.get('page', page)
+        if not isinstance(returnedpage, int) or isinstance(returnedpage, bool) or returnedpage < 0:
+            raise RiocliError('Invalid package list response (page must be a nonnegative integer).')
+        if returnedpage in returnedpages:
+            break
+        returnedpages.add(returnedpage)
+        if result is None:
+            result = data
+        else:
+            result['packages'].extend(data['packages'])
+        page = pagination.get('nextPage')
+        if page is None:
+            break
+        if not isinstance(page, int) or isinstance(page, bool) or page < 1:
+            raise RiocliError('Invalid package list response (nextPage must be a positive integer or null).')
+
+    return json.dumps(result)
 
 
 def getpermissions(token: str) -> list:
@@ -353,7 +612,7 @@ def getpermissions(token: str) -> list:
         The token for author package access.
     """
 
-    packagedata = json.loads(getpackagelist(token))
+    packagedata = json.loads(_request('ListPackages', 'GET', f'{apipackage}?limit=1', token))
     if not isinstance(packagedata.get('permissions'), list):
         raise RiocliError('Invalid permissions response (missing permissions list).')
     return packagedata['permissions']
@@ -385,7 +644,7 @@ def getuser(token: str) -> dict:
         The token for author package access.
     """
 
-    packagedata = json.loads(getpackagelist(token))
+    packagedata = json.loads(_request('ListPackages', 'GET', f'{apipackage}?limit=1', token))
     request = packagedata.get('request')
     if not isinstance(request, dict) or not isinstance(request.get('requester'), dict):
         raise RiocliError('Invalid user response (missing requester object).')
@@ -431,7 +690,61 @@ def getpackage(token: str, uuid: str) -> str:
     return _request('GetPackage', 'GET', f'{apipackage}/{uuid}', token)
 
 
-def _getpackageexport(token: str, uuid: str) -> dict:
+def _requireedit(response: dict, uuid: str) -> None:
+    """Raise RiocliError before a PUT that the key is not permitted to make.
+
+    The service rejects a forbidden write with a generic APIKEYFORB error, but the
+    package response lists the key's permissions, including package.edit, in advance.
+    The check is skipped when the response carries no permissions list.
+    """
+    permissions = response.get('permissions')
+    if isinstance(permissions, list) and 'package.edit' not in permissions:
+        raise RiocliError(f'Cannot update package {uuid}: the API key does not have the package.edit permission '
+                          f'for it (package status: {response["package"].get("status")}).')
+
+
+def getfiles(token: str) -> list:
+    """Get the files uploaded by the API key's user.
+
+    Return the list of file objects. Files uploaded by other organisation members
+    do not appear, so a missing file does not prove a package reference is invalid.
+
+    Parameters
+    ----------
+    token: str, required
+        The token for author package access.
+    """
+
+    filedata = json.loads(_request('ListFiles', 'GET', '/files', token))
+    if not isinstance(filedata.get('files'), list):
+        raise RiocliError('Invalid file list response (missing files list).')
+    for file in filedata['files']:
+        if not isinstance(file, dict) or 'id' not in file or 'name' not in file:
+            raise RiocliError('Invalid file list response (file must have an id and name).')
+    return filedata['files']
+
+
+def printfiles(files: list) -> None:
+    """Print the files returned by getfiles(), one file per block.
+
+    The upload time has no timezone in the API, so it is printed as returned.
+
+    Parameters
+    ----------
+    files: list, required
+        The list of file objects as returned by getfiles()
+    """
+
+    for file in files:
+        print(f'{file["id"]} -- {file["name"]}')
+        print(f'    Size: {file.get("size")} bytes, uploaded: {file.get("uploadedAt")} (no timezone), '
+              f'uploaded by: {file.get("uploadedBy")}')
+        for filehash in file.get('hashes') or []:
+            if isinstance(filehash, dict):
+                print(f'    {filehash.get("type")}: {filehash.get("value")}')
+
+
+def _getpackageexport(token: str, uuid: str, edit: bool = False) -> dict:
     """Get the package contents for the supplied package id and token
 
     Return the `export` object holding the package itself, rather than the
@@ -446,15 +759,57 @@ def _getpackageexport(token: str, uuid: str) -> dict:
 
     uuid: str, required
         The Ranges.io package ID
+
+    edit: bool, optional
+        Raise RiocliError unless the key may edit the package
     """
 
     p = json.loads(getpackage(token, uuid))
 
     if not isinstance(p.get('package'), dict):
         raise RiocliError('Invalid package response (missing package object).')
+    if edit:
+        _requireedit(p, uuid)
     package = p['package'].get('export')
     _validatepackage(package)
     return package
+
+
+def exportpackage(token: str, uuid: str) -> dict:
+    """Return the package export without the API response envelope."""
+    return _getpackageexport(token, uuid)
+
+
+def printexport(package: dict, outputfile: str = None) -> None:
+    """Print an export as JSON, or save it without overwriting an existing file."""
+    content = json.dumps(package, indent=4) + '\n'
+    if outputfile is None:
+        print(content, end='')
+        return
+    try:
+        with open(outputfile, 'x', encoding='utf-8') as fp:
+            fp.write(content)
+    except FileExistsError:
+        raise RiocliError(f'Output file {outputfile} already exists; refusing to overwrite it.')
+    except (OSError, UnicodeError) as e:
+        raise RiocliError(f'Cannot write output file {outputfile}: {e}')
+
+
+def markpackageready(token: str, uuid: str) -> str:
+    """Mark a package ready, returning the service response unchanged."""
+    return _request('MarkPackageReady', 'PATCH', f'{apipackage}/{uuid}/ready', token)
+
+
+def printpackagestatus(response: str) -> None:
+    """Print the status from a package summary or full package response."""
+    try:
+        package = json.loads(response)['package']
+        status = package['status']
+    except (ValueError, TypeError, KeyError):
+        raise RiocliError('Invalid package response (missing package status).')
+    if not isinstance(status, str) or not status:
+        raise RiocliError('Invalid package response (missing package status).')
+    print(f'Package status: {status}')
 
 
 def printpackage(package: str) -> None:
@@ -470,7 +825,7 @@ def printpackage(package: str) -> None:
     print(json.dumps(json.loads(package), indent=4))
 
 
-def printpackagelist(response: str) -> None:
+def printpackagelist(response: str, detail: bool = False) -> None:
     """Print the list of packages returned by getpackagelist() as {UUID} -- Package Name
 
     Use the response JSON data from getpackagelist(), retrieve a list of package
@@ -481,6 +836,9 @@ def printpackagelist(response: str) -> None:
     ----------
     response: str, required
         The JSON response from the /package API endpoint, retrieved by getpackagelist()
+
+    detail: bool, optional
+        Also print the status, counts, and timestamps for each package
     """
 
     packagedata = json.loads(response)
@@ -490,6 +848,10 @@ def printpackagelist(response: str) -> None:
         if not isinstance(package, dict) or 'id' not in package or 'name' not in package:
             raise RiocliError('Invalid package list response (package must have an id and name).')
         print(f'{package["id"]} -- {package["name"]}')
+        if detail:
+            print(f'    Status: {package.get("status")}, challenges: {package.get("numberOfChallenges")}, '
+                  f'snapshots: {package.get("numberOfSnapshots")}, events run: {package.get("numberOfEventsRun")}')
+            print(f'    Created: {package.get("createdAt")}, updated: {package.get("updatedAt")}')
 
 
 def readcredentials(credfile="") -> str:
@@ -565,8 +927,13 @@ AVAILABLE SERVICES
        o add-debrief-hints
        o delete-debriefs
        o get-package
+       o export-package
        o add-package
+       o validate-package
+       o update-package
+       o mark-package-ready
        o get-user-identity
+       o list-files
        o list-packages
        o list-permissions
 """
@@ -578,6 +945,16 @@ DESCRIPTION
 
         list-packages will display a list of the packages available with the
         calling token including the ID and package name information.
+        All pages are retrieved automatically.
+
+        The list includes only packages authored by the calling token's user;
+        packages by other organisation members and snapshots are excluded.
+
+        --detail adds the status, challenge, snapshot, and events-run counts,
+        and the created and updated times for each package.
+
+        --order-by sorts on id, name, created_at, or updated_at (default
+        name); --order-direction is asc (default) or desc.
 
 USAGE
 
@@ -585,7 +962,7 @@ USAGE
 
 EXAMPLE
 
-        riocli list-packages
+        riocli list-packages --detail --order-by updated_at --order-direction desc
 
 """
 
@@ -627,6 +1004,101 @@ EXAMPLE
 """
 
 
+def _parser_exportpackage_help(parser):
+    return f"""
+DESCRIPTION
+
+        export-package returns only the package export, suitable for editing
+        and version control. Without --output-file, write JSON to stdout.
+        An existing output file is never overwritten.
+
+USAGE
+
+        {parser.format_usage()}
+
+EXAMPLE
+
+        riocli export-package --packageid ID --output-file package.json
+
+"""
+
+
+def _parser_validatepackage_help(parser):
+    return f"""
+DESCRIPTION
+
+        validate-package checks a local export or API envelope without an API
+        token or network access. All validation errors use dotted field paths.
+
+        --schema-file selects the downloaded package.schema.v2.json, not the
+        OpenAPI document. Otherwise, look in schema/ beside riocli.py.
+        Authors can download it after signing in at https://ranges.io/development.
+        A missing schema is an error; validation is never skipped.
+
+USAGE
+
+        {parser.format_usage()}
+
+EXAMPLE
+
+        riocli validate-package --packagefile package.json --schema-file schema.json
+
+"""
+
+
+def _parser_updatepackage_help(parser):
+    return f"""
+DESCRIPTION
+
+        update-package validates a complete local export or API envelope and
+        compares it with a fresh remote export. --dry-run shows changed paths
+        without writing a backup or replacing the package. When nothing has
+        changed, nothing is written.
+
+        --schema-file selects the downloaded package.schema.v2.json. Otherwise,
+        look in schema/ beside riocli.py. Download it after signing in at
+        https://ranges.io/development. Both dry runs and writes require a schema.
+
+        A replacement saves the original export in ~/.rio/backups/, sends a
+        full replacement, then retrieves the stored package and reports status.
+        Omitted fields are removed. Archived packages cannot be replaced.
+        Import and replacement do not mark a package ready automatically.
+
+        There are no conditional writes: another author's changes between the
+        GET and PUT can be overwritten. A timed-out PUT is not retried because
+        it may have succeeded. Export the stored package to check the result
+        and use it as the next baseline; the server can renumber IDs and remove
+        empty fields during replacement.
+
+USAGE
+
+        {parser.format_usage()}
+
+EXAMPLE
+
+        riocli update-package --packageid ID --packagefile package.json --dry-run
+
+"""
+
+
+def _parser_markpackageready_help(parser):
+    return f"""
+DESCRIPTION
+
+        mark-package-ready marks a draft package ready and reports its status.
+        An already-ready package succeeds. Snapshots cannot be marked ready.
+
+USAGE
+
+        {parser.format_usage()}
+
+EXAMPLE
+
+        riocli mark-package-ready --packageid ID
+
+"""
+
+
 def _parser_deletepackage_help(parser):
     return f"""
 DESCRIPTION
@@ -654,6 +1126,7 @@ DESCRIPTION
         each question, shown after any correct answer. Run it again after
         changing answers or hints to update the debrief in place. Other
         debriefs are preserved. Use delete-debriefs to remove all debriefs.
+        The original export is saved in ~/.rio/backups/ before replacement.
 
         The generated debrief is titled "Answers and Hints" and uses the
         following format:
@@ -686,6 +1159,7 @@ def _parser_deletedebriefs_help(parser):
 DESCRIPTION
 
         delete-debriefs will remove all debriefs from the specified package.
+        The original export is saved in ~/.rio/backups/ before replacement.
 
 USAGE
 
@@ -694,6 +1168,29 @@ USAGE
 EXAMPLE
 
         riocli delete-debriefs --packageid 9a511970-485d-471c-ab3f-b7214319a8b3
+
+"""
+
+
+def _parser_listfiles_help(parser):
+    return f"""
+DESCRIPTION
+
+        list-files will display the files uploaded by the calling token's user,
+        with the ID to use in a package's files array, the size, the upload
+        time, the uploader ID, and any checksums.
+
+        Files uploaded by other organisation members, or through the web UI by
+        anyone else, are not listed, so a file missing from this list may still
+        be a valid package reference. The upload time has no timezone.
+
+USAGE
+
+        {parser.format_usage()}
+
+EXAMPLE
+
+        riocli list-files
 
 """
 
@@ -783,7 +1280,15 @@ def _parse_process():
     # list-packages
     parser_listpackages = packagesubparser.add_parser('list-packages',
                                                       formatter_class=argparse.RawTextHelpFormatter)
+    parser_listpackages.add_argument('--detail', action='store_true')
+    parser_listpackages.add_argument('--order-by', choices=['id', 'name', 'created_at', 'updated_at'], default='name')
+    parser_listpackages.add_argument('--order-direction', choices=['asc', 'desc'], default='asc')
     parser_listpackages.epilog = _parser_listpackages_help(parser_listpackages)
+
+    # list-files
+    parser_listfiles = packagesubparser.add_parser('list-files',
+                                                   formatter_class=argparse.RawTextHelpFormatter)
+    parser_listfiles.epilog = _parser_listfiles_help(parser_listfiles)
 
     # list-permissions
     parser_listpermissions = packagesubparser.add_parser('list-permissions',
@@ -795,6 +1300,35 @@ def _parse_process():
                                                     formatter_class=argparse.RawTextHelpFormatter)
     parser_getpackage.add_argument('-p', '--packageid', type=str, required=True)
     parser_getpackage.epilog = _parser_getpackage_help(parser_getpackage)
+
+    # export-package
+    parser_exportpackage = packagesubparser.add_parser('export-package',
+                                                       formatter_class=argparse.RawTextHelpFormatter)
+    parser_exportpackage.add_argument('-p', '--packageid', type=str, required=True)
+    parser_exportpackage.add_argument('--output-file', type=str)
+    parser_exportpackage.epilog = _parser_exportpackage_help(parser_exportpackage)
+
+    # validate-package
+    parser_validatepackage = packagesubparser.add_parser('validate-package',
+                                                         formatter_class=argparse.RawTextHelpFormatter)
+    parser_validatepackage.add_argument('-f', '--packagefile', type=str, required=True)
+    parser_validatepackage.add_argument('--schema-file', type=str)
+    parser_validatepackage.epilog = _parser_validatepackage_help(parser_validatepackage)
+
+    # update-package
+    parser_updatepackage = packagesubparser.add_parser('update-package',
+                                                       formatter_class=argparse.RawTextHelpFormatter)
+    parser_updatepackage.add_argument('-p', '--packageid', type=str, required=True)
+    parser_updatepackage.add_argument('-f', '--packagefile', type=str, required=True)
+    parser_updatepackage.add_argument('--schema-file', type=str)
+    parser_updatepackage.add_argument('--dry-run', action='store_true')
+    parser_updatepackage.epilog = _parser_updatepackage_help(parser_updatepackage)
+
+    # mark-package-ready
+    parser_markpackageready = packagesubparser.add_parser('mark-package-ready',
+                                                          formatter_class=argparse.RawTextHelpFormatter)
+    parser_markpackageready.add_argument('-p', '--packageid', type=str, required=True)
+    parser_markpackageready.epilog = _parser_markpackageready_help(parser_markpackageready)
 
     # delete-package - not yet implemented by RIO 2023-03-23
     # parser_deletepackage = packagesubparser.add_parser('delete-package',
@@ -820,6 +1354,11 @@ def _parse_process():
     debug = args.debug
 
     try:
+        if args.command == 'validate-package':
+            validatepackage(args.packagefile, args.schema_file)
+            print('Package is valid.')
+            return 0
+
         token = readcredentials(args.config)
 
         if args.command == 'add-debrief-hints':
@@ -827,13 +1366,23 @@ def _parse_process():
         elif args.command == 'add-package':
             print(addpackage(token, args.packagefile))
         elif args.command == 'list-packages':
-            printpackagelist(getpackagelist(token))
+            printpackagelist(getpackagelist(token, args.order_by, args.order_direction), args.detail)
+        elif args.command == 'list-files':
+            printfiles(getfiles(token))
         elif args.command == 'list-permissions':
             printpermissions(getpermissions(token))
         elif args.command == 'get-user-identity':
             printuser(getuser(token))
         elif args.command == 'get-package':
             printpackage(getpackage(token, args.packageid))
+        elif args.command == 'export-package':
+            printexport(exportpackage(token, args.packageid), args.output_file)
+        elif args.command == 'update-package':
+            stored = updatepackage(token, args.packageid, args.packagefile, args.schema_file, args.dry_run)
+            if stored is not None:
+                printpackagestatus(stored)
+        elif args.command == 'mark-package-ready':
+            printpackagestatus(markpackageready(token, args.packageid))
         elif args.command == 'delete-debriefs':
             deletedebriefs(token, args.packageid)
         elif args.command == 'delete-package':

@@ -1,0 +1,405 @@
+{
+    "name": "Authoring regression package",
+    "scoringMode": "Infinite",
+    "groups": [
+        {
+            "id": "group-1",
+            "name": "Answer modes",
+            "intro": "Test-owned fixture.",
+            "orderMode": "Manual",
+            "unlock": {
+                "mode": "Unlocked"
+            },
+            "challenges": [
+                {
+                    "id": "1",
+                    "shortTitle": "Prefixed",
+                    "longTitle": "Prefixed example",
+                    "difficulty": "Easy",
+                    "briefing": "Test-owned example using exported answer shapes.",
+                    "answer": {
+                        "mode": "Prefixed",
+                        "prefix": "flag",
+                        "answers": [
+                            {
+                                "value": "network",
+                                "correct": true,
+                                "points": 10
+                            },
+                            {
+                                "value": "wrong",
+                                "correct": false,
+                                "points": 0
+                            }
+                        ]
+                    },
+                    "hints": {
+                        "options": [
+                            {
+                                "title": "Hint",
+                                "content": "Example hint"
+                            }
+                        ],
+                        "penalty": 0
+                    },
+                    "debriefs": [
+                        {
+                            "title": "Authored walkthrough",
+                            "content": "Preserve this content.",
+                            "activationMode": "Any correct answer"
+                        }
+                    ]
+                },
+                {
+                    "id": "2",
+                    "shortTitle": "Case sensitive",
+                    "longTitle": "Case sensitive example",
+                    "difficulty": "Easy",
+                    "briefing": "Test-owned example using exported answer shapes.",
+                    "answer": {
+                        "mode": "Case sensitive",
+                        "answer": "Exact"
+                    },
+                    "hints": {
+                        "options": [
+                            {
+                                "title": "Hint",
+                                "content": "Example hint"
+                            }
+                        ],
+                        "penalty": 0
+                    },
+                    "debriefs": [
+                        {
+                            "title": "Authored walkthrough",
+                            "content": "Preserve this content.",
+                            "activationMode": "Any correct answer"
+                        }
+                    ],
+                    "points": 10
+                },
+                {
+                    "id": "3",
+                    "shortTitle": "Case insensitive",
+                    "longTitle": "Case insensitive example",
+                    "difficulty": "Easy",
+                    "briefing": "Test-owned example using exported answer shapes.",
+                    "answer": {
+                        "mode": "Case insensitive",
+                        "answers": [
+                            {
+                                "value": "sample",
+                                "correct": true,
+                                "points": 10
+                            }
+                        ]
+                    },
+                    "hints": {
+                        "options": [
+                            {
+                                "title": "Hint",
+                                "content": "Example hint"
+                            }
+                        ],
+                        "penalty": 0
+                    },
+                    "debriefs": [
+                        {
+                            "title": "Authored walkthrough",
+                            "content": "Preserve this content.",
+                            "activationMode": "Any correct answer"
+                        }
+                    ]
+                },
+                {
+                    "id": "4",
+                    "shortTitle": "Acknowledged",
+                    "longTitle": "Acknowledged example",
+                    "difficulty": "Easy",
+                    "briefing": "Test-owned example using exported answer shapes.",
+                    "answer": {
+                        "mode": "Acknowledged",
+                        "answer": "",
+                        "text": "Continue"
+                    },
+                    "hints": {
+                        "options": [
+                            {
+                                "title": "Hint",
+                                "content": "Example hint"
+                            }
+                        ],
+                        "penalty": 0
+                    },
+                    "debriefs": [
+                        {
+                            "title": "Authored walkthrough",
+                            "content": "Preserve this content.",
+                            "activationMode": "Any correct answer"
+                        }
+                    ],
+                    "points": 10
+                },
+                {
+                    "id": "5",
+                    "shortTitle": "Multiple choice",
+                    "longTitle": "Multiple choice example",
+                    "difficulty": "Easy",
+                    "briefing": "Test-owned example using exported answer shapes.",
+                    "answer": {
+                        "mode": "Multiple choice",
+                        "answer": "Correct choice",
+                        "choices": [
+                            "Correct choice",
+                            "Wrong choice"
+                        ],
+                        "random": false
+                    },
+                    "hints": {
+                        "options": [
+                            {
+                                "title": "Hint",
+                                "content": "Example hint"
+                            }
+                        ],
+                        "penalty": 0
+                    },
+                    "debriefs": [
+                        {
+                            "title": "Authored walkthrough",
+                            "content": "Preserve this content.",
+                            "activationMode": "Any correct answer"
+                        }
+                    ],
+                    "points": 10
+                },
+                {
+                    "id": "6",
+                    "shortTitle": "Regex",
+                    "longTitle": "Regex example",
+                    "difficulty": "Easy",
+                    "briefing": "Test-owned example using exported answer shapes.",
+                    "answer": {
+                        "mode": "Regex",
+                        "answers": [
+                            {
+                                "value": "^flag\\{[a-z]+\\}$",
+                                "correct": true,
+                                "points": 10
+                            }
+                        ]
+                    },
+                    "hints": {
+                        "options": [
+                            {
+                                "title": "Hint",
+                                "content": "Example hint"
+                            }
+                        ],
+                        "penalty": 0
+                    },
+                    "debriefs": [
+                        {
+                            "title": "Authored walkthrough",
+                            "content": "Preserve this content.",
+                            "activationMode": "Any correct answer"
+                        }
+                    ]
+                },
+                {
+                    "id": "7",
+                    "shortTitle": "Integer",
+                    "longTitle": "Integer example",
+                    "difficulty": "Easy",
+                    "briefing": "Test-owned example using exported answer shapes.",
+                    "answer": {
+                        "mode": "Integer",
+                        "answer": 0
+                    },
+                    "hints": {
+                        "options": [
+                            {
+                                "title": "Hint",
+                                "content": "Example hint"
+                            }
+                        ],
+                        "penalty": 0
+                    },
+                    "debriefs": [
+                        {
+                            "title": "Authored walkthrough",
+                            "content": "Preserve this content.",
+                            "activationMode": "Any correct answer"
+                        }
+                    ],
+                    "points": 10
+                },
+                {
+                    "id": "8",
+                    "shortTitle": "Date time",
+                    "longTitle": "Date time example",
+                    "difficulty": "Easy",
+                    "briefing": "Test-owned example using exported answer shapes.",
+                    "answer": {
+                        "mode": "Date time",
+                        "answer": "2026-11-03 09:00:00"
+                    },
+                    "hints": {
+                        "options": [
+                            {
+                                "title": "Hint",
+                                "content": "Example hint"
+                            }
+                        ],
+                        "penalty": 0
+                    },
+                    "debriefs": [
+                        {
+                            "title": "Authored walkthrough",
+                            "content": "Preserve this content.",
+                            "activationMode": "Any correct answer"
+                        }
+                    ],
+                    "points": 10
+                },
+                {
+                    "id": "9",
+                    "shortTitle": "IPv4",
+                    "longTitle": "IPv4 example",
+                    "difficulty": "Easy",
+                    "briefing": "Test-owned example using exported answer shapes.",
+                    "answer": {
+                        "mode": "IPv4",
+                        "answers": [
+                            {
+                                "value": "192.0.2.5",
+                                "correct": true,
+                                "points": 10
+                            }
+                        ]
+                    },
+                    "hints": {
+                        "options": [
+                            {
+                                "title": "Hint",
+                                "content": "Example hint"
+                            }
+                        ],
+                        "penalty": 0
+                    },
+                    "debriefs": [
+                        {
+                            "title": "Authored walkthrough",
+                            "content": "Preserve this content.",
+                            "activationMode": "Any correct answer"
+                        }
+                    ]
+                },
+                {
+                    "id": "10",
+                    "shortTitle": "API case sensitive",
+                    "longTitle": "API case sensitive example",
+                    "difficulty": "Easy",
+                    "briefing": "Test-owned example using exported answer shapes.",
+                    "answer": {
+                        "mode": "API case sensitive",
+                        "answer": "api-answer"
+                    },
+                    "hints": {
+                        "options": [
+                            {
+                                "title": "Hint",
+                                "content": "Example hint"
+                            }
+                        ],
+                        "penalty": 0
+                    },
+                    "debriefs": [
+                        {
+                            "title": "Authored walkthrough",
+                            "content": "Preserve this content.",
+                            "activationMode": "Any correct answer"
+                        }
+                    ],
+                    "points": 10
+                },
+                {
+                    "id": "11",
+                    "shortTitle": "Multiple choice",
+                    "longTitle": "Multiple choice example",
+                    "difficulty": "Easy",
+                    "briefing": "Test-owned example using exported answer shapes.",
+                    "answer": {
+                        "mode": "Multiple choice",
+                        "random": true,
+                        "answers": [
+                            {
+                                "value": "Correct option",
+                                "correct": true,
+                                "points": 10
+                            },
+                            {
+                                "value": "Incorrect option",
+                                "correct": false,
+                                "points": 0
+                            }
+                        ]
+                    },
+                    "hints": {
+                        "options": [
+                            {
+                                "title": "Hint",
+                                "content": "Example hint"
+                            }
+                        ],
+                        "penalty": 0
+                    },
+                    "debriefs": [
+                        {
+                            "title": "Authored walkthrough",
+                            "content": "Preserve this content.",
+                            "activationMode": "Any correct answer"
+                        }
+                    ]
+                },
+                {
+                    "id": "12",
+                    "shortTitle": "Pointer",
+                    "longTitle": "Pointer challenge",
+                    "pointsTo": "1"
+                }
+            ]
+        }
+    ],
+    "stories": [
+        {
+            "id": "story-1",
+            "type": "Chat",
+            "autoplay": false,
+            "name": "Briefing",
+            "content": {
+                "actors": [
+                    {
+                        "id": "actor-1",
+                        "name": "Facilitator",
+                        "appearAsPlayer": false,
+                        "avatar": ""
+                    }
+                ],
+                "messages": [
+                    {
+                        "id": "message-1",
+                        "actor": "actor-1",
+                        "text": "Start here."
+                    }
+                ]
+            }
+        }
+    ],
+    "parameters": [
+        {
+            "name": "WEBSITE_ADDRESS",
+            "value": "https://example.com"
+        }
+    ]
+}

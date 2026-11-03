@@ -2,6 +2,7 @@
 # requires-python = ">=3.9"
 # dependencies = [
 #     "requests",
+#     "jsonschema>=4.18",
 # ]
 # ///
 
@@ -9,6 +10,7 @@ import contextlib
 import copy
 import io
 import json
+import os
 import pathlib
 import tempfile
 import unittest
@@ -95,11 +97,19 @@ class RequestTests(unittest.TestCase):
 
 class PackageTests(unittest.TestCase):
     def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        home = patch.object(pathlib.Path, 'home', return_value=pathlib.Path(directory.name))
+        home.start()
+        self.addCleanup(home.stop)
+        stderr = contextlib.redirect_stderr(io.StringIO())
+        stderr.__enter__()
+        self.addCleanup(stderr.__exit__, None, None, None)
         self.package = {
             'name': 'Example package',
             'extra': {'keep': True},
             'groups': [{'name': 'Example group', 'challenges': [{
-                'id': 7,
+                'id': '7',
                 'briefing': 'A question',
                 'answer': {'mode': 'Prefixed', 'prefix': 'flag',
                            'answers': [{'correct': True, 'value': 'answer'}]},
@@ -188,8 +198,8 @@ class PackageTests(unittest.TestCase):
         challenges = self.package['groups'][0]['challenges']
         del challenges[0]['debriefs']
         del challenges[0]['hints']
-        challenges.append({'id': 8, 'shortTitle': 'Alias', 'longTitle': 'Alias', 'pointsTo': 7})
-        challenges.append({'id': 9, 'shortTitle': 'Empty', 'longTitle': 'Empty'})
+        challenges.append({'id': '8', 'shortTitle': 'Alias', 'longTitle': 'Alias', 'pointsTo': '7'})
+        challenges.append({'id': '9', 'shortTitle': 'Empty', 'longTitle': 'Empty'})
         saved = self.adddebriefs()['groups'][0]['challenges']
         self.assertEqual(saved[0]['debriefs'][0]['title'], 'Answers and Hints')
         self.assertNotIn('Hint(s)', saved[0]['debriefs'][0]['content'])
@@ -232,7 +242,8 @@ class CliTests(unittest.TestCase):
         body = '{"errors": [{"code": "PKGNOTFOUND", "title": "Not found", "detail": "Not found"}]}'
         commands = [['get-package', '-p', 'example'], ['list-packages'], ['list-permissions'],
                     ['get-user-identity'], ['add-debrief-hints', '-p', 'example'],
-                    ['delete-debriefs', '-p', 'example']]
+                    ['delete-debriefs', '-p', 'example'], ['export-package', '-p', 'example'],
+                    ['mark-package-ready', '-p', 'example']]
         for command in commands:
             with self.subTest(command=command):
                 status, stdout, stderr = self.runcommand(command, body)
@@ -270,7 +281,9 @@ class CliTests(unittest.TestCase):
 
     def test_help(self):
         for arguments in [['help'], ['--help'], ['-c', 'unused', 'help'], ['list-permissions', 'help'],
-                          ['get-package', 'help'], ['get-user-identity', '--help']]:
+                          ['get-package', 'help'], ['get-user-identity', '--help'],
+                          ['export-package', 'help'], ['validate-package', 'help'],
+                          ['update-package', 'help'], ['mark-package-ready', 'help']]:
             with self.subTest(arguments=arguments):
                 status, stdout, stderr = self.runcommand(arguments)
                 self.assertEqual(status, 0)
@@ -291,6 +304,44 @@ class CliTests(unittest.TestCase):
                 self.assertIn(f'riocli: error: the following arguments are {expected}'
                               if 'required' in expected else expected, stderr)
 
+    def test_validation_cli_needs_neither_credentials_nor_network(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            packagefile, schemafile = root / 'package.json', root / 'schema.json'
+            packagefile.write_text('{"name": "Example", "groups": []}', encoding='utf-8')
+            schemafile.write_text(json.dumps({
+                '$schema': 'https://json-schema.org/draft/2020-12/schema', 'type': 'object',
+                'required': ['name'], 'properties': {'name': {'type': 'string'}},
+            }), encoding='utf-8')
+            args = ['riocli', '--config', 'missing', 'validate-package', '--packagefile', str(packagefile),
+                    '--schema-file', str(schemafile)]
+            for valid in [True, False]:
+                if not valid:
+                    packagefile.write_text('{"groups": []}', encoding='utf-8')
+                stdout, stderr = io.StringIO(), io.StringIO()
+                with patch('sys.argv', args), \
+                        patch.object(riocli, 'readcredentials', side_effect=AssertionError('Credentials read')), \
+                        patch.object(requests, 'request', side_effect=AssertionError('Network used')), \
+                        contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                    status = riocli._parse_process()
+                self.assertEqual(status, 0 if valid else 1)
+                self.assertIn('Package is valid.' if valid else 'Package validation failed',
+                              stdout.getvalue() if valid else stderr.getvalue())
+
+    def test_new_api_command_dispatch(self):
+        status, stdout, stderr = self.runcommand(
+            ['export-package', '-p', 'example'], '{"package": {"export": {"groups": []}}}')
+        self.assertEqual((status, stderr), (0, ''))
+        self.assertEqual(json.loads(stdout), {'groups': []})
+        status, stdout, stderr = self.runcommand(
+            ['mark-package-ready', '-p', 'example'], '{"package": {"status": "ready"}}')
+        self.assertEqual((status, stdout, stderr), (0, 'Package status: ready\n', ''))
+        with patch.object(riocli, 'updatepackage', return_value='{"package": {"status": "draft"}}') as update:
+            status, stdout, stderr = self.runcommand(['update-package', '-p', 'example', '-f', 'local.json',
+                                                     '--schema-file', 'schema.json', '--dry-run'])
+        self.assertEqual((status, stderr), (0, ''))
+        update.assert_called_once_with('token', 'example', 'local.json', 'schema.json', True)
+
     def test_credentials(self):
         with tempfile.TemporaryDirectory() as directory:
             path = pathlib.Path(directory) / 'credentials'
@@ -301,6 +352,686 @@ class CliTests(unittest.TestCase):
                         riocli.readcredentials(path)
             path.write_text('token\nignored\n', encoding='utf-8')
             self.assertEqual(riocli.readcredentials(path), 'token')
+
+
+class PaginationTests(unittest.TestCase):
+    def page(self, page, nextpage, packages):
+        return json.dumps({'packages': packages,
+                           'request': {'pagination': {'page': page, 'nextPage': nextpage}}})
+
+    def test_fetches_every_page(self):
+        first = {'id': 'first', 'name': 'First'}
+        second = {'id': 'second', 'name': 'Second'}
+        pages = [self.page(1, 2, [first]), self.page(2, None, [second])]
+        with patch.object(riocli, '_request', side_effect=pages) as request:
+            data = json.loads(riocli.getpackagelist('token'))
+        self.assertEqual(data['packages'], [first, second])
+        self.assertEqual([call.args[2] for call in request.call_args_list],
+                         ['/package?limit=1000&page=1&orderBy=name&orderDirection=asc',
+                          '/package?limit=1000&page=2&orderBy=name&orderDirection=asc'])
+
+    def test_order_options_are_sent(self):
+        with patch.object(riocli, '_request', return_value=self.page(1, None, [])) as request:
+            riocli.getpackagelist('token', 'updated_at', 'desc')
+        self.assertEqual(request.call_args.args[2],
+                         '/package?limit=1000&page=1&orderBy=updated_at&orderDirection=desc')
+
+    def test_repeated_next_page_stops(self):
+        with patch.object(riocli, '_request', return_value=self.page(1, 1, [])) as request:
+            self.assertEqual(json.loads(riocli.getpackagelist('token'))['packages'], [])
+        self.assertEqual(request.call_count, 1)
+
+    def test_clamped_page_is_not_appended_again(self):
+        package = {'id': 'first', 'name': 'First'}
+        pages = [self.page(1, 2, [package]), self.page(1, 2, [package])]
+        with patch.object(riocli, '_request', side_effect=pages) as request:
+            self.assertEqual(json.loads(riocli.getpackagelist('token'))['packages'], [package])
+        self.assertEqual(request.call_count, 2)
+
+    def test_empty_page_zero(self):
+        with patch.object(riocli, '_request', return_value=self.page(0, None, [])):
+            self.assertEqual(json.loads(riocli.getpackagelist('token'))['packages'], [])
+
+    def test_malformed_pagination(self):
+        bodies = [{'packages': [], 'request': None},
+                  {'packages': [], 'request': {'pagination': None}},
+                  {'packages': [], 'request': {'pagination': {'page': []}}},
+                  {'packages': [], 'request': {'pagination': {'nextPage': '2'}}},
+                  {'packages': [], 'request': {'pagination': {'nextPage': 0}}}]
+        for body in bodies:
+            with self.subTest(body=body):
+                with patch.object(riocli, '_request', return_value=json.dumps(body)):
+                    with self.assertRaises(riocli.RiocliError):
+                        riocli.getpackagelist('token')
+
+    def test_envelope_commands_request_one_result(self):
+        body = json.dumps({'permissions': ['read'], 'request': {'requester': {
+            'displayName': 'author', 'realName': 'An Author', 'email': 'author@example.com', 'id': 'author'},
+            'pagination': {'page': 1, 'nextPage': 2}}})
+        for command in [riocli.getpermissions, riocli.getuser]:
+            with self.subTest(command=command.__name__):
+                with patch.object(riocli, '_request', return_value=body) as request:
+                    command('token')
+                request.assert_called_once_with('ListPackages', 'GET', '/package?limit=1', 'token')
+
+
+class ExportReadyTests(unittest.TestCase):
+    def test_export_without_envelope(self):
+        package = {'groups': [], 'name': 'Example'}
+        body = json.dumps({'package': {'export': package}, 'permissions': ['read']})
+        with patch.object(riocli, 'getpackage', return_value=body):
+            self.assertEqual(riocli.exportpackage('token', 'example'), package)
+
+    def test_export_to_stdout(self):
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            riocli.printexport({'groups': []})
+        self.assertEqual(json.loads(stdout.getvalue()), {'groups': []})
+
+    def test_export_file_without_overwrite(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / 'export.json'
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                riocli.printexport({'groups': []}, str(path))
+            self.assertEqual(json.loads(path.read_text()), {'groups': []})
+            self.assertEqual(stdout.getvalue(), '')
+            with self.assertRaisesRegex(riocli.RiocliError, 'refusing to overwrite'):
+                riocli.printexport({'groups': [1]}, str(path))
+            self.assertEqual(json.loads(path.read_text()), {'groups': []})
+
+    def test_export_write_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / 'missing' / 'export.json'
+            with self.assertRaisesRegex(riocli.RiocliError, 'Cannot write output file'):
+                riocli.printexport({'groups': []}, str(path))
+
+    def test_ready_sends_patch_without_body(self):
+        body = json.dumps({'package': {'status': 'ready'}})
+        with patch.object(riocli, '_request', return_value=body) as request:
+            self.assertEqual(riocli.markpackageready('token', 'example'), body)
+        request.assert_called_once_with('MarkPackageReady', 'PATCH', '/package/example/ready', 'token')
+
+    def test_ready_reports_status(self):
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            riocli.printpackagestatus('{"package": {"status": "ready"}}')
+        self.assertEqual(stdout.getvalue(), 'Package status: ready\n')
+
+    def test_ready_passes_through_snapshot_error(self):
+        body = json.dumps({'errors': [{'code': 'PKGSNAPSHOT', 'detail': 'Snapshots cannot be marked ready'}]})
+        response = Mock(text=body, status_code=400, reason='Bad request')
+        with patch.object(riocli.requests, 'request', return_value=response):
+            with self.assertRaisesRegex(riocli.RiocliError, 'PKGSNAPSHOT.*MarkPackageReady'):
+                riocli.markpackageready('token', 'example')
+
+    def test_invalid_status_response(self):
+        for body in ['', '{}', 'null', '{"package": null}', '{"package": {"status": null}}']:
+            with self.subTest(body=body):
+                with self.assertRaisesRegex(riocli.RiocliError, 'missing package status'):
+                    riocli.printpackagestatus(body)
+
+
+class AnswerModeTests(unittest.TestCase):
+    def test_each_answer_mode_in_both_shapes(self):
+        cases = [
+            ('Acknowledged', '', None),
+            ('Case insensitive', 'mixedCase', 'mixedCase'),
+            ('Case sensitive', 'Exact', 'Exact'),
+            ('Date time', '2026-11-03 09:00:00', '2026-11-03 09:00:00'),
+            ('Integer', 0, '* 0'),
+            ('IPv4', '192.0.2.5', '192.0.2.5'),
+            ('Multiple choice', 'Correct option', 'Correct option'),
+            ('Prefixed', 'answer', 'flag{answer}'),
+            ('Regex', '^flag\\{[a-z]+\\}$', 'Regex pattern: `^flag\\{[a-z]+\\}$`'),
+            ('API case sensitive', 'api-answer', 'api-answer'),
+        ]
+        for mode, value, expected in cases:
+            for shape in ['answer', 'answers']:
+                with self.subTest(mode=mode, shape=shape):
+                    answer = {'mode': mode, 'prefix': 'flag'}
+                    if shape == 'answer':
+                        answer['answer'] = value
+                    else:
+                        answer['answers'] = [{'value': value, 'correct': True, 'points': 10},
+                                             {'value': 'wrong', 'correct': False, 'points': 0}]
+                    summary = riocli._summarizechallenge({'answer': answer})
+                    if expected is None:
+                        self.assertEqual(summary, '')
+                    else:
+                        self.assertIn(expected, summary)
+                        self.assertNotIn('wrong', summary)
+
+    def test_multiple_answers_are_one_per_line(self):
+        summary = riocli._summarizechallenge({'answer': {'mode': 'Case sensitive', 'answers': [
+            {'value': 'first', 'correct': True}, {'value': 'second', 'correct': True}]}})
+        self.assertIn('* first\n* second\n', summary)
+
+    def test_multiple_choice_scalar_does_not_list_other_choices(self):
+        summary = riocli._summarizechallenge({'answer': {
+            'mode': 'Multiple choice', 'answer': 'Correct option',
+            'choices': ['Correct option', 'Wrong option'], 'random': False}})
+        self.assertIn('Correct option', summary)
+        self.assertNotIn('Wrong option', summary)
+
+    def test_acknowledged_and_optional_hint_content(self):
+        summary = riocli._summarizechallenge({
+            'answer': {'mode': 'Acknowledged', 'answer': '', 'text': 'Continue'},
+            'hints': {'options': [{'title': 'Read the briefing'}, {'title': 'Hint', 'content': 'Line\r\nTwo'}]},
+        })
+        self.assertNotIn('Answer(s)', summary)
+        self.assertIn('## Hint(s)', summary)
+        self.assertIn('Read the briefing', summary)
+        self.assertIn('Hint -- Line\nTwo', summary)
+
+    def test_full_fixture_preserves_story_parameters_and_pointer(self):
+        path = pathlib.Path(__file__).parent / 'tests' / 'fixtures' / 'package.json'
+        package = json.loads(path.read_text(encoding='utf-8'))
+        original = copy.deepcopy(package)
+        with patch.object(riocli, '_getpackageexport', return_value=package), \
+                patch.object(riocli, '_backuppackage') as backup, \
+                patch.object(riocli, '_request', return_value='{}') as request:
+            riocli.adddebriefhints('token', 'example')
+        backup.assert_called_once()
+        saved = json.loads(request.call_args.args[4])
+        self.assertEqual(saved['stories'], original['stories'])
+        self.assertEqual(saved['parameters'], original['parameters'])
+        self.assertEqual(saved['groups'][0]['challenges'][-1], original['groups'][0]['challenges'][-1])
+        for challenge, old in zip(saved['groups'][0]['challenges'], original['groups'][0]['challenges']):
+            if 'pointsTo' in challenge:
+                continue
+            self.assertEqual(challenge['debriefs'][0], old['debriefs'][0])
+            if challenge['answer']['mode'] == 'Acknowledged':
+                self.assertEqual(challenge['debriefs'], old['debriefs'])
+            else:
+                self.assertEqual(challenge['debriefs'][-1]['title'], riocli.debrieftitle)
+
+
+class BackupTests(unittest.TestCase):
+    def test_backup_export_and_unique_paths(self):
+        package = {'name': 'Before changes', 'groups': []}
+        stderr = io.StringIO()
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(pathlib.Path, 'home', return_value=pathlib.Path(directory)), \
+                contextlib.redirect_stderr(stderr):
+            first = riocli._backuppackage(package, 'example')
+            second = riocli._backuppackage(package, 'example')
+            self.assertNotEqual(first, second)
+            self.assertEqual(first.parent, pathlib.Path(directory) / '.rio' / 'backups')
+            self.assertEqual(json.loads(first.read_text(encoding='utf-8')), package)
+            self.assertRegex(first.name, r'^example-\d{8}T\d{6}\.\d{6}Z\.json$')
+            self.assertIn(str(first), stderr.getvalue())
+
+    def test_existing_backup_is_never_overwritten(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(pathlib.Path, 'home', return_value=pathlib.Path(directory)), \
+                patch.object(riocli, 'datetime') as timestamp, contextlib.redirect_stderr(io.StringIO()):
+            timestamp.now.return_value.strftime.return_value = 'fixed-time'
+            backup = riocli._backuppackage({'groups': []}, 'example')
+            with self.assertRaisesRegex(riocli.RiocliError, 'Cannot write package backup'):
+                riocli._backuppackage({'groups': [{'new': True}]}, 'example')
+            self.assertEqual(json.loads(backup.read_text(encoding='utf-8')), {'groups': []})
+
+    def test_both_commands_back_up_before_mutation(self):
+        for command in [riocli.adddebriefhints, riocli.deletedebriefs]:
+            with self.subTest(command=command.__name__):
+                package = {'groups': [{'challenges': [{'id': '1', 'answer': {
+                    'mode': 'Integer', 'answer': 0}, 'debriefs': [{'title': 'Keep'}]}]}]}
+                original = copy.deepcopy(package)
+                order = []
+
+                def backup(data, uuid):
+                    self.assertEqual(data, original)
+                    order.append('backup')
+
+                def request(*args):
+                    order.append('PUT')
+                    return '{}'
+
+                with patch.object(riocli, '_getpackageexport', return_value=package), \
+                        patch.object(riocli, '_backuppackage', side_effect=backup), \
+                        patch.object(riocli, '_request', side_effect=request):
+                    command('token', 'example')
+                self.assertEqual(order, ['backup', 'PUT'])
+
+    def test_backup_failure_prevents_put(self):
+        for command in [riocli.adddebriefhints, riocli.deletedebriefs]:
+            with self.subTest(command=command.__name__):
+                with patch.object(riocli, '_getpackageexport', return_value={'groups': []}), \
+                        patch.object(riocli, '_backuppackage', side_effect=riocli.RiocliError('No space')), \
+                        patch.object(riocli, '_request') as request:
+                    with self.assertRaisesRegex(riocli.RiocliError, 'No space'):
+                        command('token', 'example')
+                    request.assert_not_called()
+
+    def test_backup_directory_failure_is_user_error(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(pathlib.Path, 'home', return_value=pathlib.Path(directory)):
+            (pathlib.Path(directory) / '.rio').write_text('not a directory', encoding='utf-8')
+            with self.assertRaisesRegex(riocli.RiocliError, 'Cannot write package backup'):
+                riocli._backuppackage({'groups': []}, 'example')
+
+    def test_package_id_cannot_escape_backup_directory(self):
+        for uuid in ['../other', '/tmp/other', '..', 'folder\\other']:
+            with self.subTest(uuid=uuid):
+                with self.assertRaisesRegex(riocli.RiocliError, 'invalid package ID'):
+                    riocli._backuppackage({'groups': []}, uuid)
+
+
+class ValidationTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = pathlib.Path(self.directory.name)
+        self.packagefile = self.root / 'package.json'
+        self.schemafile = self.root / 'schema.json'
+        self.package = {'name': 'Example', 'groups': [{'id': 'group', 'challenges': [
+            {'id': 'challenge'}, {'id': 'pointer', 'pointsTo': 'challenge'}]}]}
+        challengeschema = {'type': 'object', 'required': ['id'],
+                           'properties': {'id': {'type': 'string'}, 'pointsTo': {'type': 'string'}}}
+        groupschema = {'type': 'object', 'required': ['id', 'challenges'],
+                       'properties': {'id': {'type': 'string'},
+                                      'challenges': {'type': 'array', 'items': challengeschema}}}
+        self.schema = {
+            '$schema': 'https://json-schema.org/draft/2020-12/schema',
+            'type': 'object', 'required': ['name', 'groups'],
+            'properties': {
+                'name': {'type': 'string'},
+                'groups': {'type': 'array', 'items': groupschema}}}
+        self.save()
+
+    def save(self):
+        self.packagefile.write_text(json.dumps(self.package), encoding='utf-8')
+        self.schemafile.write_text(json.dumps(self.schema), encoding='utf-8')
+
+    def validate(self):
+        return riocli.validatepackage(str(self.packagefile), str(self.schemafile))
+
+    def test_valid_package_and_envelope_without_network(self):
+        for data in [self.package, {'package': {'export': self.package}}]:
+            with self.subTest(data=data):
+                self.packagefile.write_text(json.dumps(data), encoding='utf-8')
+                with patch.object(riocli.requests, 'request', side_effect=AssertionError('Network used')), \
+                        patch('urllib.request.urlopen', side_effect=AssertionError('Network used')):
+                    self.assertEqual(self.validate(), self.package)
+
+    def test_all_schema_failures_have_dotted_paths(self):
+        self.package['name'] = 1
+        self.package['groups'][0]['challenges'][0]['id'] = 7
+        self.save()
+        with self.assertRaises(riocli.RiocliError) as error:
+            self.validate()
+        self.assertIn('(at name)', str(error.exception))
+        self.assertIn('(at groups.0.challenges.0.id)', str(error.exception))
+
+    def test_missing_and_malformed_package(self):
+        self.packagefile.unlink()
+        with self.assertRaisesRegex(riocli.RiocliError, 'Cannot read package file'):
+            self.validate()
+        for data in [b'{', b'\xff']:
+            self.packagefile.write_bytes(data)
+            with self.assertRaisesRegex(riocli.RiocliError, 'Invalid package data'):
+                self.validate()
+
+    def test_nonobject_package_is_schema_failure(self):
+        self.packagefile.write_text('null', encoding='utf-8')
+        with self.assertRaisesRegex(riocli.RiocliError, r'Package validation failed:\n.*\(at \$\)'):
+            self.validate()
+
+    def test_missing_explicit_schema_does_not_fall_back(self):
+        with self.assertRaisesRegex(riocli.RiocliError, 'Cannot read schema file'):
+            riocli.validatepackage(str(self.packagefile), str(self.root / 'missing.json'))
+
+    def test_explicit_schema_precedes_fallback(self):
+        fallback = self.root / 'schema' / 'package.schema.v2.json'
+        fallback.parent.mkdir()
+        fallback.write_text('{', encoding='utf-8')
+        with patch.object(riocli, '__file__', str(self.root / 'riocli.py')):
+            self.assertEqual(self.validate(), self.package)
+
+    def test_fallback_is_script_relative_and_explicit_path_is_cwd_relative(self):
+        fallback = self.root / 'schema' / 'package.schema.v2.json'
+        fallback.parent.mkdir()
+        fallback.write_text(json.dumps(self.schema), encoding='utf-8')
+        working = self.root / 'working'
+        working.mkdir()
+        (working / 'explicit.json').write_text(json.dumps(self.schema), encoding='utf-8')
+        previous = pathlib.Path.cwd()
+        try:
+            os.chdir(working)
+            with patch.object(riocli, '__file__', str(self.root / 'riocli.py')):
+                self.assertEqual(riocli.validatepackage(str(self.packagefile)), self.package)
+                self.assertEqual(riocli.validatepackage(str(self.packagefile), 'explicit.json'), self.package)
+        finally:
+            os.chdir(previous)
+
+    def test_missing_fallback_explains_download_and_option(self):
+        with patch.object(riocli, '__file__', str(self.root / 'riocli.py')):
+            with self.assertRaises(riocli.RiocliError) as error:
+                riocli.validatepackage(str(self.packagefile))
+        self.assertIn('--schema-file', str(error.exception))
+        self.assertIn('https://ranges.io/development', str(error.exception))
+
+    def test_invalid_schema_files(self):
+        for data in ['{', '\ufffd', 'null', '{}', '{"openapi": "3.1.1"}']:
+            with self.subTest(data=data):
+                self.schemafile.write_text(data, encoding='utf-8')
+                with self.assertRaises(riocli.RiocliError):
+                    self.validate()
+        self.schemafile.write_bytes(b'\xff')
+        with self.assertRaisesRegex(riocli.RiocliError, 'Invalid JSON in schema file'):
+            self.validate()
+
+    def test_invalid_and_unsupported_schema(self):
+        self.schema['type'] = 'not-a-type'
+        self.save()
+        with self.assertRaisesRegex(riocli.RiocliError, 'Invalid schema file'):
+            self.validate()
+        self.schema['$schema'] = 'https://example.invalid/future-draft'
+        self.save()
+        with self.assertRaisesRegex(riocli.RiocliError, 'Unsupported schema draft'):
+            self.validate()
+
+    def test_draft7_schema(self):
+        self.schema['$schema'] = 'http://json-schema.org/draft-07/schema#'
+        self.save()
+        self.assertEqual(self.validate(), self.package)
+
+    def test_internal_references_work(self):
+        self.schema['$defs'] = {'name': {'type': 'string'}}
+        self.schema['properties']['name'] = {'$ref': '#/$defs/name'}
+        self.save()
+        self.assertEqual(self.validate(), self.package)
+
+    def test_unresolved_references_do_not_fetch(self):
+        for reference in ['https://example.invalid/schema', 'file:///not/a/schema', '#/$defs/missing']:
+            with self.subTest(reference=reference):
+                self.schema['properties']['name'] = {'$ref': reference}
+                self.save()
+                with patch('urllib.request.urlopen', side_effect=AssertionError('Network used')):
+                    with self.assertRaisesRegex(riocli.RiocliError, 'Cannot resolve schema reference'):
+                        self.validate()
+
+    def test_duplicate_ids_across_groups_and_bad_pointers_report_together(self):
+        group = copy.deepcopy(self.package['groups'][0])
+        group['challenges'][1]['id'] = 'other-pointer'
+        group['challenges'][1]['pointsTo'] = 'missing'
+        self.package['groups'].append(group)
+        self.package['groups'][0]['challenges'][1]['pointsTo'] = 'other-pointer'
+        self.save()
+        with self.assertRaises(riocli.RiocliError) as error:
+            self.validate()
+        message = str(error.exception)
+        for expected in ['Duplicate group ID', '(at groups.1.id)', 'Duplicate challenge ID',
+                         '(at groups.1.challenges.0.id)', 'does not exist', 'is another pointer']:
+            self.assertIn(expected, message)
+
+    def test_self_pointer_is_rejected(self):
+        self.package['groups'][0]['challenges'][1]['pointsTo'] = 'pointer'
+        self.save()
+        with self.assertRaisesRegex(riocli.RiocliError, 'another pointer'):
+            self.validate()
+
+    def test_permissive_schema_does_not_allow_unhashable_ids(self):
+        self.schema = {'$schema': 'https://json-schema.org/draft/2020-12/schema'}
+        self.package['groups'][0]['id'] = []
+        self.package['groups'][0]['challenges'][0]['id'] = {}
+        self.package['groups'][0]['challenges'][1]['pointsTo'] = []
+        self.save()
+        with self.assertRaises(riocli.RiocliError) as error:
+            self.validate()
+        for path in ['groups.0.id', 'groups.0.challenges.0.id', 'groups.0.challenges.1.pointsTo']:
+            self.assertIn(f'(at {path})', str(error.exception))
+
+    def test_ipv4_format_is_checked(self):
+        self.schema['properties']['name']['format'] = 'ipv4'
+        self.save()
+        with self.assertRaisesRegex(riocli.RiocliError, "not a 'ipv4'"):
+            self.validate()
+
+    def test_fixture_against_downloaded_schema_when_available(self):
+        repository = pathlib.Path(riocli.__file__).resolve().parent
+        schemafile = pathlib.Path(os.environ.get('RIOCLI_TEST_SCHEMA',
+                                                 repository / 'schema' / 'package.schema.v2.json'))
+        if not schemafile.is_file():
+            self.skipTest('Author-supplied package schema not available')
+        package = riocli.validatepackage(str(repository / 'tests' / 'fixtures' / 'package.json'), str(schemafile))
+        self.assertIn('stories', package)
+        self.assertIn('parameters', package)
+
+
+class UpdateTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.path = pathlib.Path(self.directory.name)
+        self.original = {'name': 'Old', 'groups': [], 'notes': 'Remove this',
+                         'stories': [{'id': 'story', 'content': {'messages': ['Keep']}}]}
+        self.local = copy.deepcopy(self.original)
+        self.local['name'] = 'New'
+        del self.local['notes']
+        self.packagefile = self.path / 'package.json'
+        self.packagefile.write_text(json.dumps(self.local), encoding='utf-8')
+        self.schemafile = self.path / 'schema.json'
+        self.schemafile.write_text(json.dumps({
+            '$schema': 'https://json-schema.org/draft/2020-12/schema',
+            'type': 'object', 'required': ['name', 'groups'],
+            'properties': {'name': {'type': 'string'}, 'groups': {'type': 'array'}},
+        }), encoding='utf-8')
+        self.stdout, self.stderr = io.StringIO(), io.StringIO()
+        for redirect in [contextlib.redirect_stdout(self.stdout), contextlib.redirect_stderr(self.stderr)]:
+            redirect.__enter__()
+            self.addCleanup(redirect.__exit__, None, None, None)
+
+    def envelope(self, package=None, status='draft'):
+        return json.dumps({'package': {'export': package or self.original, 'status': status}})
+
+    def runupdate(self, dryrun=False):
+        return riocli.updatepackage('token', 'example', str(self.packagefile), str(self.schemafile), dryrun)
+
+    def test_dry_run_compares_fresh_export_without_backup_or_write(self):
+        with patch.object(riocli, '_request', return_value=self.envelope()) as request, \
+                patch.object(riocli, '_backuppackage') as backup:
+            self.assertIsNone(self.runupdate(True))
+        backup.assert_not_called()
+        self.assertEqual(request.call_count, 1)
+        self.assertEqual(request.call_args.args[:3], ('GetPackage', 'GET', '/package/example'))
+        self.assertIn('Changed: name', self.stdout.getvalue())
+        self.assertIn('Removed: notes', self.stdout.getvalue())
+
+    def test_replace_backs_up_unmodified_export_and_gets_stored_content(self):
+        stored = self.envelope(self.local, 'ready')
+        events = []
+
+        def request(operation, method, path, token, data=None):
+            events.append(method)
+            if method == 'PUT':
+                self.assertEqual(json.loads(data), self.local)
+                return '{}'
+            return self.envelope() if len(events) == 1 else stored
+
+        def backup(package, uuid):
+            events.append('backup')
+            self.assertEqual(package, self.original)
+
+        with patch.object(riocli, '_request', side_effect=request), \
+                patch.object(riocli, '_backuppackage', side_effect=backup):
+            self.assertEqual(self.runupdate(), stored)
+        self.assertEqual(events, ['GET', 'backup', 'PUT', 'GET'])
+
+    def test_invalid_local_file_prevents_requests_and_backup(self):
+        self.packagefile.write_text('{"groups": []}', encoding='utf-8')
+        with patch.object(riocli, '_request') as request, patch.object(riocli, '_backuppackage') as backup:
+            with self.assertRaisesRegex(riocli.RiocliError, 'validation failed'):
+                self.runupdate()
+        request.assert_not_called()
+        backup.assert_not_called()
+
+    def test_missing_schema_prevents_requests(self):
+        self.schemafile.unlink()
+        with patch.object(riocli, '_request') as request:
+            with self.assertRaisesRegex(riocli.RiocliError, 'Cannot read schema'):
+                self.runupdate(True)
+        request.assert_not_called()
+
+    def test_archived_package_never_written(self):
+        with patch.object(riocli, '_request', return_value=self.envelope(status='archived')) as request, \
+                patch.object(riocli, '_backuppackage') as backup:
+            with self.assertRaisesRegex(riocli.RiocliError, 'archived'):
+                self.runupdate()
+        self.assertEqual(request.call_count, 1)
+        backup.assert_not_called()
+
+    def test_backup_failure_prevents_put(self):
+        with patch.object(riocli, '_request', return_value=self.envelope()) as request, \
+                patch.object(riocli, '_backuppackage', side_effect=riocli.RiocliError('Backup failed')):
+            with self.assertRaisesRegex(riocli.RiocliError, 'Backup failed'):
+                self.runupdate()
+        self.assertEqual(request.call_count, 1)
+
+    def test_missing_remote_status_prevents_put(self):
+        for status in [None, '', [], {}]:
+            with self.subTest(status=status), \
+                    patch.object(riocli, '_request', return_value=self.envelope(status=status)) as request, \
+                    patch.object(riocli, '_backuppackage') as backup:
+                with self.assertRaisesRegex(riocli.RiocliError, 'package status'):
+                    self.runupdate()
+                self.assertEqual(request.call_count, 1)
+                backup.assert_not_called()
+
+    def test_unrecognized_remote_status_allows_put(self):
+        responses = [self.envelope(status='scheduled'), '{}', self.envelope(self.local, 'scheduled')]
+        with patch.object(riocli, '_request', side_effect=responses) as request, \
+                patch.object(riocli, '_backuppackage'):
+            self.assertIsNotNone(self.runupdate())
+        self.assertEqual(request.call_args_list[1].args[1], 'PUT')
+
+    def test_differences_match_list_items_by_id(self):
+        def challenge(cid, title='Title'):
+            return {'id': cid, 'shortTitle': title}
+        remote = {'groups': [{'id': 'g', 'challenges': [challenge('a'), challenge('b'), challenge('c')]}]}
+        cases = [
+            ([challenge('new'), challenge('a'), challenge('b'), challenge('c')],
+             ["Added: groups.0.challenges.0 (id 'new')"]),
+            ([challenge('a'), challenge('c')], ["Removed: groups.0.challenges.1 (id 'b')"]),
+            ([challenge('a'), challenge('b', 'Edited'), challenge('c')], ['Changed: groups.0.challenges.1.shortTitle']),
+            ([challenge('b'), challenge('a'), challenge('c')], ['Reordered: groups.0.challenges']),
+        ]
+        for challenges, expected in cases:
+            with self.subTest(expected=expected):
+                local = {'groups': [{'id': 'g', 'challenges': challenges}]}
+                self.assertEqual(riocli._packagedifferences(remote, local), expected)
+
+    def test_differences_fall_back_to_position_without_unique_ids(self):
+        remote = {'tags': ['a', 'b'], 'items': [{'id': 'x'}, {'id': 'x'}]}
+        local = {'tags': ['b', 'a', 'c'], 'items': [{'id': 'x'}, {'id': 'y'}]}
+        self.assertEqual(riocli._packagedifferences(remote, local),
+                         ['Changed: items.1.id', 'Changed: tags.0', 'Changed: tags.1', 'Added: tags.2'])
+
+    def test_missing_edit_permission_prevents_put(self):
+        envelope = json.dumps({'package': {'export': self.original, 'status': 'ready'}, 'permissions': []})
+        with patch.object(riocli, '_request', return_value=envelope) as request, \
+                patch.object(riocli, '_backuppackage') as backup:
+            with self.assertRaisesRegex(riocli.RiocliError, 'package.edit permission'):
+                self.runupdate()
+        self.assertEqual(request.call_count, 1)
+        backup.assert_not_called()
+
+    def test_no_differences_skips_backup_and_write(self):
+        self.packagefile.write_text(json.dumps(self.original), encoding='utf-8')
+        for dryrun in [False, True]:
+            with self.subTest(dryrun=dryrun), \
+                    patch.object(riocli, '_request', return_value=self.envelope()) as request, \
+                    patch.object(riocli, '_backuppackage') as backup:
+                self.assertIsNone(self.runupdate(dryrun))
+                self.assertEqual(request.call_count, 1)
+                backup.assert_not_called()
+        self.assertIn('No differences found; the package was not replaced.', self.stdout.getvalue())
+
+    def test_put_timeout_is_not_retried(self):
+        response = Mock(text=self.envelope(), status_code=200, reason='OK')
+        with patch.object(requests, 'request', side_effect=[response, requests.ReadTimeout()]) as request, \
+                patch.object(riocli, '_backuppackage'):
+            with self.assertRaisesRegex(riocli.RiocliError, 'Read timeout'):
+                self.runupdate()
+        self.assertEqual([call.args[0] for call in request.call_args_list], ['GET', 'PUT'])
+
+    def test_verification_failure_identifies_successful_put(self):
+        responses = [self.envelope(), '{}', riocli.RiocliError('GET failed')]
+        with patch.object(riocli, '_request', side_effect=responses) as request, \
+                patch.object(riocli, '_backuppackage'):
+            with self.assertRaisesRegex(riocli.RiocliError, 'was replaced, but verification failed'):
+                self.runupdate()
+        self.assertEqual([call.args[1] for call in request.call_args_list], ['GET', 'PUT', 'GET'])
+
+    def test_diff_paths_cover_nested_additions_removals_and_type_changes(self):
+        self.assertEqual(riocli._packagedifferences({'a': [1, 2], 'b': True}, {'a': [3], 'b': 1, 'c': 0}),
+                         ['Changed: a.0', 'Removed: a.1', 'Changed: b', 'Added: c'])
+
+
+class ListingTests(unittest.TestCase):
+    def capture(self, function, *arguments):
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            function(*arguments)
+        return stdout.getvalue()
+
+    def test_package_detail(self):
+        response = json.dumps({'packages': [{
+            'id': 'p1', 'name': 'Package', 'status': 'ready', 'numberOfChallenges': 98, 'numberOfSnapshots': 3,
+            'numberOfEventsRun': 2, 'createdAt': '2024-12-17T18:32:14+00:00',
+            'updatedAt': '2026-02-21T11:42:08+00:00'}]})
+        self.assertEqual(self.capture(riocli.printpackagelist, response), 'p1 -- Package\n')
+        self.assertEqual(self.capture(riocli.printpackagelist, response, True),
+                         'p1 -- Package\n'
+                         '    Status: ready, challenges: 98, snapshots: 3, events run: 2\n'
+                         '    Created: 2024-12-17T18:32:14+00:00, updated: 2026-02-21T11:42:08+00:00\n')
+
+    def test_list_files(self):
+        body = json.dumps({'files': [{
+            'id': 'f1', 'name': 'evidence.zip', 'size': 2048, 'uploadedAt': '2026-09-17 14:32:05',
+            'uploadedBy': 'u1', 'hashes': [{'type': 'sha256', 'value': 'abc123'}]}]})
+        with patch.object(riocli, '_request', return_value=body) as request:
+            files = riocli.getfiles('token')
+        self.assertEqual(request.call_args.args[:3], ('ListFiles', 'GET', '/files'))
+        self.assertEqual(self.capture(riocli.printfiles, files),
+                         'f1 -- evidence.zip\n'
+                         '    Size: 2048 bytes, uploaded: 2026-09-17 14:32:05 (no timezone), uploaded by: u1\n'
+                         '    sha256: abc123\n')
+
+    def test_invalid_file_lists(self):
+        for body in ['{}', '{"files": null}', '{"files": [null]}', '{"files": [{"id": "f1"}]}']:
+            with self.subTest(body=body):
+                with patch.object(riocli, '_request', return_value=body):
+                    with self.assertRaises(riocli.RiocliError):
+                        riocli.getfiles('token')
+
+
+class EditPermissionTests(unittest.TestCase):
+    def envelope(self, permissions):
+        data = {'package': {'status': 'draft', 'export': {'groups': []}}}
+        if permissions is not None:
+            data['permissions'] = permissions
+        return json.dumps(data)
+
+    def test_debrief_commands_require_edit_permission_before_backup(self):
+        for command in [riocli.adddebriefhints, riocli.deletedebriefs]:
+            envelope = self.envelope(['package.view_authored'])
+            with self.subTest(command=command.__name__), \
+                    patch.object(riocli, '_request', return_value=envelope) as request, \
+                    patch.object(riocli, '_backuppackage') as backup:
+                with self.assertRaisesRegex(riocli.RiocliError, 'package.edit permission'):
+                    command('token', 'example')
+                self.assertEqual(request.call_count, 1)
+                backup.assert_not_called()
+
+    def test_edit_permission_or_missing_list_allows_write(self):
+        for permissions in [['package.edit'], None]:
+            with self.subTest(permissions=permissions), \
+                    patch.object(riocli, '_request', side_effect=[self.envelope(permissions), '{}']) as request, \
+                    patch.object(riocli, '_backuppackage'):
+                riocli.deletedebriefs('token', 'example')
+                self.assertEqual(request.call_args.args[1], 'PUT')
 
 
 if __name__ == '__main__':
