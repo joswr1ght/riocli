@@ -354,6 +354,70 @@ class CliTests(unittest.TestCase):
             self.assertEqual(riocli.readcredentials(path), 'token')
 
 
+class ProfileTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = pathlib.Path(directory.name) / 'credentials'
+        self.path.write_text('[default]\napi_key = key-default\n\n[workspace2]\napi_key = key-two%\n'
+                             '\n[empty]\n', encoding='utf-8')
+
+    def test_profiles(self):
+        self.assertEqual(riocli.readcredentials(self.path), 'key-default')
+        self.assertEqual(riocli.readcredentials(self.path, 'workspace2'), 'key-two%')
+        self.assertEqual(riocli.listprofiles(self.path), ['default', 'workspace2', 'empty'])
+
+    def test_single_token_file_is_default_profile(self):
+        self.path.write_text('legacy-token\n', encoding='utf-8')
+        self.assertEqual(riocli.readcredentials(self.path), 'legacy-token')
+        self.assertEqual(riocli.listprofiles(self.path), ['default'])
+        with self.assertRaisesRegex(riocli.RiocliError, r"Profile 'workspace2' not found .*available: default"):
+            riocli.readcredentials(self.path, 'workspace2')
+
+    def test_profile_errors(self):
+        with self.assertRaisesRegex(riocli.RiocliError, r"Profile 'missing' not found .*default, workspace2, empty"):
+            riocli.readcredentials(self.path, 'missing')
+        with self.assertRaisesRegex(riocli.RiocliError, "Profile 'empty' .* has no api_key"):
+            riocli.readcredentials(self.path, 'empty')
+
+    def test_parse_errors_do_not_show_file_contents(self):
+        for body in ['secret-key\n[default]\napi_key = x\n', '[default]\napi_key = x\n[default]\napi_key = y\n',
+                     '[default]\nsecret-key\n']:
+            with self.subTest(body=body):
+                self.path.write_text(body, encoding='utf-8')
+                with self.assertRaises(riocli.RiocliError) as raised:
+                    riocli.readcredentials(self.path)
+                self.assertNotIn('secret-key', str(raised.exception))
+                self.assertIn('Invalid credentials file', str(raised.exception))
+
+    def runcommand(self, arguments, environment=None):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with patch('sys.argv', ['riocli', '--config', str(self.path), *arguments]), \
+                patch.dict(os.environ, environment or {}, clear=False), \
+                patch.object(riocli, 'getpermissions', return_value=[]) as getpermissions, \
+                contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            if environment is None:
+                os.environ.pop('RIO_PROFILE', None)
+            status = riocli._parse_process()
+        return status, stdout.getvalue(), stderr.getvalue(), getpermissions
+
+    def test_profile_selection_precedence(self):
+        cases = [([], None, 'key-default'), ([], {'RIO_PROFILE': 'workspace2'}, 'key-two%'),
+                 (['--profile', 'default'], {'RIO_PROFILE': 'workspace2'}, 'key-default'),
+                 (['--profile', 'workspace2'], None, 'key-two%')]
+        for options, environment, expected in cases:
+            with self.subTest(options=options, environment=environment):
+                status, _, _, getpermissions = self.runcommand([*options, 'list-permissions'], environment)
+                self.assertEqual(status, 0)
+                getpermissions.assert_called_once_with(expected)
+
+    def test_list_profiles_needs_no_token_and_hides_keys(self):
+        with patch.object(riocli, 'readcredentials', side_effect=AssertionError('Credentials read')):
+            status, stdout, stderr, _ = self.runcommand(['list-profiles'])
+        self.assertEqual((status, stdout, stderr), (0, 'default\nworkspace2\nempty\n', ''))
+        self.assertNotIn('key-', stdout)
+
+
 class PaginationTests(unittest.TestCase):
     def page(self, page, nextpage, packages):
         return json.dumps({'packages': packages,

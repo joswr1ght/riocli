@@ -12,6 +12,7 @@ import os
 import json
 import pathlib
 import argparse
+import configparser
 from datetime import datetime, timezone
 import requests
 import jsonschema
@@ -854,32 +855,68 @@ def printpackagelist(response: str, detail: bool = False) -> None:
             print(f'    Created: {package.get("createdAt")}, updated: {package.get("updatedAt")}')
 
 
-def readcredentials(credfile="") -> str:
-    """ Get the token value from the specified credentials file
+def _readprofiles(credfile) -> dict:
+    """Return the API key for each profile in a credentials file, keyed by profile name.
 
-    Reads the token from the credentials file. Reads from ~/.rio/credentials
-    unless otherwise specified.
-
-    Parameters
-    ----------
-    credfile: str, optional
-        The credentials file name; defaults to ~/.rio/credentials
+    A file without [section] headers is the original single-token format: its
+    first line is the API key for the default profile. Parse errors never
+    include line contents, which could be an API key.
     """
-
-    if (credfile == ""):
-        credfile = credentialfiledefault
-
     try:
         with open(credfile, 'r', encoding='utf-8') as fp:
-            token = fp.readline().strip()
+            content = fp.read()
     except OSError as e:
         raise RiocliError(f'Cannot read credentials file {credfile}: {e.strerror}')
     except UnicodeError as e:
         raise RiocliError(f'Invalid credentials file {credfile}: {e}')
 
-    if not token:
-        raise RiocliError(f'Credentials file {credfile} does not contain an API token.')
-    return token
+    lines = content.splitlines()
+    if not any(line.strip().startswith('[') for line in lines):
+        token = lines[0].strip() if lines else ''
+        if not token:
+            raise RiocliError(f'Credentials file {credfile} does not contain an API token.')
+        return {'default': token}
+
+    config = configparser.ConfigParser(interpolation=None)
+    try:
+        config.read_string(content, source=str(credfile))
+    except configparser.Error as e:
+        lineno = getattr(e, 'lineno', None)
+        location = f' at line {lineno}' if lineno else ''
+        raise RiocliError(f'Invalid credentials file {credfile}{location} ({type(e).__name__}).')
+    return {name: config[name].get('api_key', '').strip() for name in config.sections()}
+
+
+def readcredentials(credfile="", profile="default") -> str:
+    """ Get the API key for a profile from the specified credentials file
+
+    Reads from ~/.rio/credentials unless otherwise specified. Profiles are INI
+    sections holding an api_key value, as in the AWS CLI credentials file.
+
+    Parameters
+    ----------
+    credfile: str, optional
+        The credentials file name; defaults to ~/.rio/credentials
+
+    profile: str, optional
+        The profile name; defaults to default
+    """
+
+    if (credfile == ""):
+        credfile = credentialfiledefault
+
+    profiles = _readprofiles(credfile)
+    if profile not in profiles:
+        raise RiocliError(f'Profile {profile!r} not found in credentials file {credfile} '
+                          f'(available: {", ".join(profiles) or "none"}).')
+    if not profiles[profile]:
+        raise RiocliError(f'Profile {profile!r} in credentials file {credfile} has no api_key.')
+    return profiles[profile]
+
+
+def listprofiles(credfile="") -> list:
+    """Return the profile names in the credentials file, without their API keys."""
+    return list(_readprofiles(credfile or credentialfiledefault))
 
 
 def _parser_help(parser):
@@ -918,6 +955,11 @@ OPTIONS
        Specify an Ranges.io credentials file with the API token. Defaults to
        ~/.rio/credentials.
 
+       --profile (string)
+
+       Use the API key from the named profile in the credentials file.
+       Defaults to the RIO_PROFILE environment variable, then default.
+
        --debug (boolean)
 
        Write each API request and response to stderr.
@@ -936,6 +978,7 @@ AVAILABLE SERVICES
        o list-files
        o list-packages
        o list-permissions
+       o list-profiles
 """
 
 
@@ -1195,6 +1238,37 @@ EXAMPLE
 """
 
 
+def _parser_listprofiles_help(parser):
+    return f"""
+DESCRIPTION
+
+        list-profiles will display the profile names in the credentials file,
+        one per line. API keys are never displayed. A credentials file holding
+        only a single token has one profile, default.
+
+        Each profile is an INI section with an api_key value:
+
+        [default]
+        api_key = ...
+
+        [workspace2]
+        api_key = ...
+
+        Select a profile with --profile NAME or the RIO_PROFILE environment
+        variable; otherwise default is used.
+
+USAGE
+
+        {parser.format_usage()}
+
+EXAMPLE
+
+        riocli list-profiles
+        riocli --profile workspace2 list-packages
+
+"""
+
+
 def _parser_listpermissions_help(parser):
     return f"""
 DESCRIPTION
@@ -1251,6 +1325,7 @@ def _parse_process():
 
     # These are core arguments to riocli
     parser.add_argument('-c', '--config', type=str)
+    parser.add_argument('--profile', type=str)
     parser.add_argument('--debug', action='store_true')
     # TODO
     # parser.add_argument('-u','--endpoint-url', type=str, nargs='?', const=apiserver)
@@ -1294,6 +1369,11 @@ def _parse_process():
     parser_listpermissions = packagesubparser.add_parser('list-permissions',
                                                          formatter_class=argparse.RawTextHelpFormatter)
     parser_listpermissions.epilog = _parser_listpermissions_help(parser_listpermissions)
+
+    # list-profiles
+    parser_listprofiles = packagesubparser.add_parser('list-profiles',
+                                                      formatter_class=argparse.RawTextHelpFormatter)
+    parser_listprofiles.epilog = _parser_listprofiles_help(parser_listprofiles)
 
     # get-package
     parser_getpackage = packagesubparser.add_parser('get-package',
@@ -1359,7 +1439,11 @@ def _parse_process():
             print('Package is valid.')
             return 0
 
-        token = readcredentials(args.config)
+        if args.command == 'list-profiles':
+            print('\n'.join(listprofiles(args.config)))
+            return 0
+
+        token = readcredentials(args.config, args.profile or os.environ.get('RIO_PROFILE') or 'default')
 
         if args.command == 'add-debrief-hints':
             print(adddebriefhints(token, args.packageid))
