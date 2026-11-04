@@ -26,6 +26,8 @@ Uninstall with `uv tool uninstall riocli`.
 API commands authenticate with a Ranges.io API key.
 Ranges.io issues a separate key for each workspace, so `riocli` follows the AWS CLI convention and stores each key as a named profile in one credentials file.
 
+Ranges.io authors can download a key from the [Ranges.io Development page](https://ranges.io/development) after signing in.
+
 ### Credentials file
 
 The credentials file is an INI file with one section per profile.
