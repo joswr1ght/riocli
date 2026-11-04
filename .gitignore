@@ -3,3 +3,5 @@ schema/
 __pycache__/
 CLAUDE.md
 AGENTS.md
+build/
+*.egg-info/
