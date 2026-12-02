@@ -6,8 +6,8 @@ A package repository publishes its YAML source to Ranges.io from GitHub Actions,
 - **Publishing a GitHub release** builds the source at the release tag, validates it, and runs
   `riocli publish-yaml`:
   - If `riocli.packageId` in `package.yaml` is set, it replaces that package. The log lists the
-    changed field paths (never answer values), and a backup of the previous package is written on
-    the runner.
+    changed field paths (never answer values), and the run uploads a backup of the previous
+    package as an artifact.
   - If `riocli.packageId` is empty, it creates a new package (status `draft`) and opens a pull
     request that records the new ID. Merge it, or the next release creates another package.
 - **Running the workflow manually** (`workflow_dispatch`) performs a dry run: it builds,
@@ -73,9 +73,11 @@ scheduled on the old one are untouched:
 
 - A failed publish leaves the live package unchanged unless the log says the PUT was sent. If it
   says the package was replaced but verification failed, export the package before trying again.
-- To roll back, publish a release from the previous tag, or restore a backup locally with
-  `riocli update-package --packageid ID --packagefile ~/.rio/backups/<file>.json`. Backups written
-  on a GitHub runner are discarded with the runner.
+- To roll back, publish a release from the previous tag, or restore a backup with
+  `riocli update-package --packageid ID --packagefile <backup>.json`. Each release run uploads the
+  package it replaced as the `rangesio-backup-<run id>` artifact, kept for 90 days:
+  `gh run download <run id> --repo ORG/NAME --name rangesio-backup-<run id>`. The artifact holds
+  every answer, so anyone who can read the repository can download it.
 - If the web UI was used to edit the live package, those edits are overwritten by the next
   publish. Export the live package first and bring the edits into the YAML (see
   [yaml-source.md](yaml-source.md)).
