@@ -1,5 +1,16 @@
 # Package API and riocli
 
+## Installing riocli
+
+```bash
+uv tool install git+https://github.com/joswr1ght/riocli          # released code
+uv tool install --reinstall --no-cache /path/to/riocli            # a local checkout
+```
+
+A local checkout must use `--reinstall --no-cache`. Without them, uv reuses its cached build of
+the same version number, and the installed `riocli` silently runs older code. To check what is
+installed, run `riocli help` and look for the commands you expect.
+
 ## Credentials
 
 Ranges.io issues one API key per workspace on the Development page (<https://ranges.io/development>),
