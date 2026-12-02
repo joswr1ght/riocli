@@ -22,7 +22,7 @@ Tell the user what you installed.
    `claude plugin marketplace add joswr1ght/riocli` and
    `claude plugin install rangesio@riocli --scope project`, then ask the user to restart Claude Code.
 1. **Git hooks.** Run `prek install` (or `pre-commit install`) so each commit builds and validates
-   the package. If neither is installed, suggest `uv tool install prek`.
+   the package, spell checks it, and lints the workflows. If neither is installed, suggest `uv tool install prek`.
 1. **API key**, only for local dry runs (`publish-source --dry-run`). Releases use the
    `RIO_API_KEY` secret in GitHub instead. The user writes `~/.rio/credentials` themselves (see the
    skill's `references/api-and-cli.md`); never ask for the key in the conversation, and never read,

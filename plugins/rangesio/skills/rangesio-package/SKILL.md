@@ -61,9 +61,12 @@ Work through changes as a conversation, the way an author reviews drafts with a 
 1. **Apply the approved drafts** to the challenge YAML files, add new files to the group's
    `challenges` list, and keep verification notes out of the package (they belong in the review
    file, the commit message, or the PR description).
-1. **Build and validate:** `riocli build-source --source-dir <dir> --output-file <tmp>.json`.
-   Fix every error. Then review `git diff` of the YAML so the author can
-   see exactly what changed.
+1. **Build and check:** `prek run --all-files` builds and validates the package, spell checks it,
+   and lints the workflows (without prek, run `riocli build-source --source-dir <dir> --output-file
+   <tmp>.json`). Fix every error. For a spelling error, fix the text, or add the word to
+   `_typos.toml` if it is spelled on purpose (a product name or an answer); never misspell an answer
+   to satisfy the checker. Then review `git diff` of the YAML so the author can see exactly what
+   changed.
 1. **Commit on a branch and open a pull request** (follow the repository's commit conventions). If
    the author wants to preview the effect on the live package, run `riocli publish-source
    --source-dir <dir> --dry-run`; it lists changed field paths without
@@ -100,6 +103,6 @@ Read [references/authoring.md](references/authoring.md) before drafting. The ess
   `riocli` command, and service behaviors to plan around.
 - [references/release.md](references/release.md): the GitHub Actions release workflow and how to
   set it up in a package repository.
-- [templates/](templates/): the publish and validate workflows, `.gitignore`, the pre-commit hook,
-  `.claude/settings.json` that enables this plugin, and an `AGENTS.md` starting point. The
-  onboarding guide says where each one goes.
+- [templates/](templates/): the publish and validate workflows, `.gitignore`, the pre-commit hooks,
+  `_typos.toml`, a `.claude/settings.json` that enables this plugin, and an `AGENTS.md` starting
+  point. The onboarding guide says where each one goes.

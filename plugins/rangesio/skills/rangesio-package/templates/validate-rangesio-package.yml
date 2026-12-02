@@ -1,4 +1,5 @@
-# Builds the YAML source and validates it against the package schema. Needs no API key.
+# Runs the repository hooks in .pre-commit-config.yaml: builds and validates the package, spell
+# checks it, and lints the workflows. Needs no API key.
 name: Validate package
 
 on:
@@ -10,14 +11,10 @@ permissions:
   contents: read
 
 env:
-  SOURCE_DIR: package
+  # prek release that runs the hooks. Pin an exact version.
+  PREK_VERSION: 0.5.11
   # A riocli commit that includes build-source. Keep in step with publish-rangesio-package.yml.
   RIOCLI_REF: RIOCLI_COMMIT_SHA
-
-# An explicit shell adds pipefail, so a failing command piped into tee fails the step.
-defaults:
-  run:
-    shell: bash
 
 jobs:
   validate:
@@ -33,5 +30,8 @@ jobs:
       - name: Install riocli
         run: uv tool install "git+https://github.com/joswr1ght/riocli@${RIOCLI_REF}"
 
-      - name: Build and validate
-        run: riocli build-source --source-dir "$SOURCE_DIR" --output-file "$RUNNER_TEMP/package.json"
+      - name: Install prek
+        run: uv tool install "prek==${PREK_VERSION}"
+
+      - name: Run the repository hooks
+        run: prek run --all-files --show-diff-on-failure

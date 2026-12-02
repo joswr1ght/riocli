@@ -13,7 +13,7 @@ The result:
   AGENTS.md, CLAUDE.md                       # this package's conventions
   .github/workflows/publish-rangesio-package.yml   # release -> publish; manual run -> dry run
   .github/workflows/validate-rangesio-package.yml  # pull request -> build and validate
-  .pre-commit-config.yaml, .gitignore, .claude/settings.json
+  .pre-commit-config.yaml, _typos.toml, .gitignore, .claude/settings.json
 ```
 
 ## 1. Prerequisites
@@ -26,7 +26,7 @@ Check each one, and help the user fix whatever is missing:
 - The user has downloaded an **API key** for the workspace that owns the package, after signing in
   at <https://ranges.io/development>. riocli bundles the package JSON Schema, so no schema download
   is needed.
-- `prek` (or `pre-commit`) for the local validation hook: `uv tool install prek`.
+- `prek` (or `pre-commit`) for the repository hooks: `uv tool install prek`.
 
 ## 2. Store the API key outside the repository
 
@@ -95,18 +95,23 @@ Copy the templates from this skill's `templates/` directory:
 | `validate-rangesio-package.yml` | `.github/workflows/validate-rangesio-package.yml` | `RIOCLI_REF` |
 | `gitignore` | `.gitignore` | |
 | `pre-commit-config.yaml` | `.pre-commit-config.yaml` | |
+| `typos.toml` | `_typos.toml` | Words spelled on purpose |
 | `claude-settings.json` | `.claude/settings.json` | |
 | `AGENTS.template.md` | `AGENTS.md`, plus a `CLAUDE.md` containing `@AGENTS.md` | Fill in from the package |
 
 - Set `RIOCLI_REF` in both workflows to the full commit SHA of the riocli version you installed:
   `git ls-remote https://github.com/joswr1ght/riocli refs/heads/main`.
-- If `package/` lives elsewhere, change `SOURCE_DIR` in both workflows and the paths in
+- If `package/` lives elsewhere, change `SOURCE_DIR` in the publish workflow and the paths in
   `.pre-commit-config.yaml`.
 - Fill in `AGENTS.md` from the package itself: list the groups and their unlock triggers, the title
   convention, the points per difficulty, the flag prefix, and the penalty settings. Find them in
   the YAML. Ask the user where the course material lives and how to get an environment for
   verifying answers.
-- Run `prek install` (or `pre-commit install`) so every commit builds and validates the package.
+- Run `prek install` (or `pre-commit install`) so every commit builds and validates the package,
+  spell checks it, and lints the workflows. Then run `prek run --all-files`. Spelling errors that
+  are already in the live package show up here: fix real typos in the YAML (each fix changes what
+  players see on the next release), and add words spelled on purpose (product names, abbreviations,
+  answers) to `_typos.toml`.
 
 Commit and push. A new, empty repository has no branch protection yet, so the first push can go to
 `main`:

@@ -251,7 +251,7 @@ Install it from this repository's plugin marketplace:
 To move an existing package into the YAML workflow, ask Claude Code to "onboard my Ranges.io package into a new repository."
 The skill walks through creating a private repository, storing the API key (locally in `~/.rio/credentials`, and in GitHub as the `RIO_API_KEY` environment secret), exporting the package to YAML, adding the release workflows, and confirming a clean dry run before the first release.
 After that, ask it to work on the package, for example "Draft two new challenges for Lab 3."
-`plugins/rangesio/skills/rangesio-package/templates/` holds the GitHub Actions workflows: one publishes the YAML source when a GitHub release is published, and one validates it on pull requests.
+`plugins/rangesio/skills/rangesio-package/templates/` holds the GitHub Actions workflows and the repository hooks: one workflow publishes the YAML source when a GitHub release is published, and one runs the hooks on pull requests (build and validate the package, spell check it with typos, and lint the workflows with actionlint and zizmor).
 
 ## Testing
 
