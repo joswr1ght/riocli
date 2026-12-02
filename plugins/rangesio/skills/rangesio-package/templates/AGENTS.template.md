@@ -3,6 +3,31 @@
 This repository is the source of the Ranges.io package for COURSE. Authoring and releases use the
 `rangesio-package` skill from the riocli plugin; this file records the conventions for this package.
 
+## Setup
+
+Check these at the start of a session, and fix whatever is missing before changing the package.
+Tell the user what you installed.
+
+1. **riocli**, at the commit the workflows pin, so local builds match the pull request check:
+
+    ```bash
+    ref=$(sed -n 's/^  RIOCLI_REF: //p' .github/workflows/validate-rangesio-package.yml)
+    uv tool install --reinstall "git+https://github.com/joswr1ght/riocli@${ref}"
+    ```
+
+    `riocli help` must list `build-source`. Reinstall after a pull request changes `RIOCLI_REF`.
+1. **The `rangesio` plugin.** `.claude/settings.json` adds the riocli marketplace and enables
+   `rangesio@riocli`; Claude Code offers to install it when the user trusts this folder. If the
+   `rangesio-package` skill is not available, run
+   `claude plugin marketplace add joswr1ght/riocli` and
+   `claude plugin install rangesio@riocli --scope project`, then ask the user to restart Claude Code.
+1. **Git hooks.** Run `prek install` (or `pre-commit install`) so each commit builds and validates
+   the package. If neither is installed, suggest `uv tool install prek`.
+1. **API key**, only for local dry runs (`publish-source --dry-run`). Releases use the
+   `RIO_API_KEY` secret in GitHub instead. The user writes `~/.rio/credentials` themselves (see the
+   skill's `references/api-and-cli.md`); never ask for the key in the conversation, and never read,
+   print, or commit it. `riocli list-packages` confirms it works.
+
 ## Layout
 
 - `package/`: YAML source (`riocli export-source` layout). `package/package.yaml` holds
@@ -16,6 +41,7 @@ This repository is the source of the Ranges.io package for COURSE. Authoring and
 ```bash
 riocli build-source --source-dir package --output-file /tmp/package.json
 riocli publish-source --source-dir package --dry-run
+prek run --all-files
 ```
 
 ## Conventions

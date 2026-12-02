@@ -31,8 +31,9 @@ Use the same guide when the user asks how to start, or when the current director
 1. Read the package repository's `AGENTS.md` or `CLAUDE.md`. It records the conventions for this
    package (title format, point values, flag prefix, lab environment, release branch). They
    override the generic guidance here.
-1. Confirm `riocli` is installed (`riocli help`). If not, install it with
-   `uv tool install git+https://github.com/joswr1ght/riocli`.
+1. Confirm `riocli` is installed (`riocli help` lists `build-source`). Install the commit the
+   repository's workflows pin (`RIOCLI_REF`), following the Setup section of its `AGENTS.md`;
+   without one, use `uv tool install git+https://github.com/joswr1ght/riocli`.
 1. Find the YAML source directory (it holds `package.yaml`). Every build validates against the
    package JSON Schema bundled with riocli; never skip validation.
 1. If the package has no YAML source yet, onboard it first (see above).

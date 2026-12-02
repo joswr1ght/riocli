@@ -26,7 +26,7 @@ Check each one, and help the user fix whatever is missing:
 - The user has downloaded an **API key** for the workspace that owns the package, after signing in
   at <https://ranges.io/development>. riocli bundles the package JSON Schema, so no schema download
   is needed.
-- Optional: `prek` (or `pre-commit`) for the local validation hook.
+- `prek` (or `pre-commit`) for the local validation hook: `uv tool install prek`.
 
 ## 2. Store the API key outside the repository
 
