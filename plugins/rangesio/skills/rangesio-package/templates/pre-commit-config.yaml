@@ -3,7 +3,7 @@ repos:
     hooks:
       - id: build-package
         name: Build and validate the Ranges.io package
-        entry: riocli build-yaml --source-dir package --schema-file package.schema.v2.json --output-file /dev/null
+        entry: riocli build-source --source-dir package --output-file /dev/null
         language: system
-        files: ^(package/|package\.schema\.v2\.json$)
+        files: ^package/
         pass_filenames: false

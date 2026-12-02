@@ -747,15 +747,15 @@ class ValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(riocli.RiocliError, 'Cannot read schema file'):
             riocli.validatepackage(str(self.packagefile), str(self.root / 'missing.json'))
 
-    def test_explicit_schema_precedes_fallback(self):
-        fallback = self.root / 'schema' / 'package.schema.v2.json'
+    def test_explicit_schema_precedes_bundled(self):
+        fallback = self.root / 'riocli_schema' / 'package.schema.v2.json'
         fallback.parent.mkdir()
         fallback.write_text('{', encoding='utf-8')
         with patch.object(riocli, '__file__', str(self.root / 'riocli.py')):
             self.assertEqual(self.validate(), self.package)
 
-    def test_fallback_is_script_relative_and_explicit_path_is_cwd_relative(self):
-        fallback = self.root / 'schema' / 'package.schema.v2.json'
+    def test_bundled_is_script_relative_and_explicit_path_is_cwd_relative(self):
+        fallback = self.root / 'riocli_schema' / 'package.schema.v2.json'
         fallback.parent.mkdir()
         fallback.write_text(json.dumps(self.schema), encoding='utf-8')
         working = self.root / 'working'
@@ -770,12 +770,12 @@ class ValidationTests(unittest.TestCase):
         finally:
             os.chdir(previous)
 
-    def test_missing_fallback_explains_download_and_option(self):
+    def test_missing_bundled_schema_explains_reinstall_and_option(self):
         with patch.object(riocli, '__file__', str(self.root / 'riocli.py')):
             with self.assertRaises(riocli.RiocliError) as error:
                 riocli.validatepackage(str(self.packagefile))
         self.assertIn('--schema-file', str(error.exception))
-        self.assertIn('https://ranges.io/development', str(error.exception))
+        self.assertIn('reinstall riocli', str(error.exception))
 
     def test_invalid_schema_files(self):
         for data in ['{', '\ufffd', 'null', '{}', '{"openapi": "3.1.1"}']:
@@ -854,13 +854,9 @@ class ValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(riocli.RiocliError, "not a 'ipv4'"):
             self.validate()
 
-    def test_fixture_against_downloaded_schema_when_available(self):
+    def test_fixture_against_bundled_schema(self):
         repository = pathlib.Path(riocli.__file__).resolve().parent
-        schemafile = pathlib.Path(os.environ.get('RIOCLI_TEST_SCHEMA',
-                                                 repository / 'schema' / 'package.schema.v2.json'))
-        if not schemafile.is_file():
-            self.skipTest('Author-supplied package schema not available')
-        package = riocli.validatepackage(str(repository / 'tests' / 'fixtures' / 'package.json'), str(schemafile))
+        package = riocli.validatepackage(str(repository / 'tests' / 'fixtures' / 'package.json'))
         self.assertIn('stories', package)
         self.assertIn('parameters', package)
 
@@ -1241,7 +1237,7 @@ class YamlSourceTests(unittest.TestCase):
     def test_publish_replaces_the_recorded_package(self):
         self.export()
         with patch.object(riocli, 'updatepackage', return_value='stored') as update:
-            self.assertEqual(riocli.publishyaml('token', str(self.source), str(self.schemafile), True), 'stored')
+            self.assertEqual(riocli.publishsource('token', str(self.source), str(self.schemafile), True), 'stored')
         self.assertEqual(update.call_args.args[1], 'uuid-1')
         self.assertEqual(update.call_args.args[3:], (str(self.schemafile), True))
 
@@ -1255,7 +1251,7 @@ class YamlSourceTests(unittest.TestCase):
         stdout = io.StringIO()
         with patch.object(requests, 'request', return_value=response(body)) as request, \
                 contextlib.redirect_stdout(stdout):
-            self.assertIsNone(riocli.publishyaml('token', str(self.source), str(self.schemafile)))
+            self.assertIsNone(riocli.publishsource('token', str(self.source), str(self.schemafile)))
         self.assertIn('No differences found', stdout.getvalue())
         self.assertEqual([call.args[0] for call in request.call_args_list], ['GET'])
 
@@ -1268,7 +1264,7 @@ class YamlSourceTests(unittest.TestCase):
                                        'permissions': ['package.edit']}})
         stdout = io.StringIO()
         with patch.object(requests, 'request', return_value=response(body)), contextlib.redirect_stdout(stdout):
-            riocli.publishyaml('token', str(self.source), str(self.schemafile), True)
+            riocli.publishsource('token', str(self.source), str(self.schemafile), True)
         self.assertEqual(stdout.getvalue().splitlines()[0], 'Changed: groups.0.challenges.1.briefing')
         self.assertNotIn('token', stdout.getvalue())
 
@@ -1278,7 +1274,7 @@ class YamlSourceTests(unittest.TestCase):
         body = json.dumps({'package': {'id': 'new-uuid', 'status': 'draft'}})
         with patch.object(requests, 'request', return_value=response(body)) as request, \
                 contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(riocli.publishyaml('token', str(self.source), str(self.schemafile)), body)
+            self.assertEqual(riocli.publishsource('token', str(self.source), str(self.schemafile)), body)
         self.assertEqual(request.call_args.args[:2], ('POST', f'{riocli.apiurl}/package'))
         self.assertEqual(json.loads(request.call_args.kwargs['data']), self.expected())
         after = (self.source / 'package.yaml').read_text(encoding='utf-8')
@@ -1290,7 +1286,7 @@ class YamlSourceTests(unittest.TestCase):
         stdout = io.StringIO()
         with patch.object(requests, 'request', side_effect=AssertionError('Network used')), \
                 contextlib.redirect_stdout(stdout):
-            self.assertIsNone(riocli.publishyaml('token', str(self.source), str(self.schemafile), True))
+            self.assertIsNone(riocli.publishsource('token', str(self.source), str(self.schemafile), True))
         self.assertIn('would create a new package', stdout.getvalue())
 
     def test_publish_validates_before_creating(self):
@@ -1298,19 +1294,19 @@ class YamlSourceTests(unittest.TestCase):
         self.edit('package.yaml', 'name: Example', 'name: 7')
         with patch.object(requests, 'request', side_effect=AssertionError('Network used')):
             with self.assertRaisesRegex(riocli.RiocliError, 'Package validation failed'):
-                riocli.publishyaml('token', str(self.source), str(self.schemafile))
+                riocli.publishsource('token', str(self.source), str(self.schemafile))
 
     def test_publish_reports_missing_new_id(self):
         riocli.exportyaml(copy.deepcopy(self.package), str(self.source))
         with patch.object(requests, 'request', return_value=response('{"package": {}}')):
             with self.assertRaisesRegex(riocli.RiocliError, 'list-packages'):
-                riocli.publishyaml('token', str(self.source), str(self.schemafile))
+                riocli.publishsource('token', str(self.source), str(self.schemafile))
 
     def test_local_commands_need_neither_credentials_nor_network(self):
         packagefile, built = self.root / 'package.json', self.root / 'built.json'
         packagefile.write_text(json.dumps(self.package), encoding='utf-8')
-        commands = [['export-yaml', '--packagefile', str(packagefile), '--output-dir', str(self.source)],
-                    ['build-yaml', '--source-dir', str(self.source), '--output-file', str(built),
+        commands = [['export-source', '--packagefile', str(packagefile), '--output-dir', str(self.source)],
+                    ['build-source', '--source-dir', str(self.source), '--output-file', str(built),
                      '--schema-file', str(self.schemafile)]]
         for arguments in commands:
             with patch('sys.argv', ['riocli', '--config', 'missing', *arguments]), \
@@ -1320,9 +1316,32 @@ class YamlSourceTests(unittest.TestCase):
                 self.assertEqual(riocli._parse_process(), 0)
         self.assertEqual(json.loads(built.read_text(encoding='utf-8')), self.expected())
 
-    def test_export_yaml_from_service_records_package_id(self):
+    def test_build_source_defaults_to_bundled_schema(self):
+        fixture = pathlib.Path(__file__).parent / 'tests' / 'fixtures' / 'package.json'
+        built = self.root / 'built.json'
+        commands = [['export-source', '--format', 'yaml', '--packagefile', str(fixture), '--output-dir',
+                     str(self.source)],
+                    ['build-source', '--source-dir', str(self.source), '--output-file', str(built)]]
+        for arguments in commands:
+            with patch('sys.argv', ['riocli', *arguments]), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(riocli._parse_process(), 0)
+        self.assertIn('stories', json.loads(built.read_text(encoding='utf-8')))
+
+    def test_unknown_source_format_is_rejected(self):
+        for command in ['export-source', 'build-source', 'publish-source']:
+            with self.subTest(command=command):
+                with patch('sys.argv', ['riocli', command, '--format', 'toml', '--source-dir', 'x',
+                                        '--output-dir', 'x', '--packagefile', 'x']), \
+                        contextlib.redirect_stderr(io.StringIO()) as stderr:
+                    with self.assertRaises(SystemExit) as error:
+                        riocli._parse_process()
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn("invalid choice: 'toml'", stderr.getvalue())
+
+    def test_export_source_from_service_records_package_id(self):
         body = json.dumps({'package': {'status': 'ready', 'export': self.package}})
-        with patch('sys.argv', ['riocli', 'export-yaml', '--packageid', 'uuid-9', '--output-dir', str(self.source)]), \
+        arguments = ['riocli', 'export-source', '--packageid', 'uuid-9', '--output-dir', str(self.source)]
+        with patch('sys.argv', arguments), \
                 patch.object(riocli, 'readcredentials', return_value='token'), \
                 patch.object(requests, 'request', return_value=response(body)), \
                 contextlib.redirect_stdout(io.StringIO()):

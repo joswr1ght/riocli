@@ -20,3 +20,7 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
 py-modules = ["riocli"]
+packages = ["riocli_schema"]
+
+[tool.setuptools.package-data]
+riocli_schema = ["package.schema.v2.json"]

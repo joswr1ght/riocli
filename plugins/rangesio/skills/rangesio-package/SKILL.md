@@ -33,14 +33,13 @@ Use the same guide when the user asks how to start, or when the current director
    override the generic guidance here.
 1. Confirm `riocli` is installed (`riocli help`). If not, install it with
    `uv tool install git+https://github.com/joswr1ght/riocli`.
-1. Find the YAML source directory (it holds `package.yaml`) and the package JSON Schema
-   (`package.schema.v2.json`, downloaded from <https://ranges.io/development>). Every build
-   validates against the schema; never skip validation.
+1. Find the YAML source directory (it holds `package.yaml`). Every build validates against the
+   package JSON Schema bundled with riocli; never skip validation.
 1. If the package has no YAML source yet, onboard it first (see above).
 
 Commands that call the API need an API key in `~/.rio/credentials` (see
-[references/api-and-cli.md](references/api-and-cli.md)). Local commands (`export-yaml --packagefile`,
-`build-yaml`, `validate-package`) need neither a key nor network access. Never print, log, or commit
+[references/api-and-cli.md](references/api-and-cli.md)). Local commands (`export-source --packagefile`,
+`build-source`, `validate-package`) need neither a key nor network access. Never print, log, or commit
 an API key.
 
 ## Authoring session workflow
@@ -61,16 +60,16 @@ Work through changes as a conversation, the way an author reviews drafts with a 
 1. **Apply the approved drafts** to the challenge YAML files, add new files to the group's
    `challenges` list, and keep verification notes out of the package (they belong in the review
    file, the commit message, or the PR description).
-1. **Build and validate:** `riocli build-yaml --source-dir <dir> --output-file <tmp>.json
-   --schema-file <schema>`. Fix every error. Then review `git diff` of the YAML so the author can
+1. **Build and validate:** `riocli build-source --source-dir <dir> --output-file <tmp>.json`.
+   Fix every error. Then review `git diff` of the YAML so the author can
    see exactly what changed.
 1. **Commit on a branch and open a pull request** (follow the repository's commit conventions). If
-   the author wants to preview the effect on the live package, run `riocli publish-yaml
-   --source-dir <dir> --schema-file <schema> --dry-run`; it lists changed field paths without
+   the author wants to preview the effect on the live package, run `riocli publish-source
+   --source-dir <dir> --dry-run`; it lists changed field paths without
    printing answers and writes nothing.
 1. **Release** by the repository's release process, usually publishing a GitHub release, which
    runs the publish workflow (see [references/release.md](references/release.md)). Publish
-   locally with `riocli publish-yaml` only when the author asks you to, because it replaces the
+   locally with `riocli publish-source` only when the author asks you to, because it replaces the
    live package.
 
 ## Writing challenges

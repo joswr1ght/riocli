@@ -9,8 +9,7 @@ The result:
 
 ```text
 <repo>/
-  package/                                   # YAML source (export-yaml)
-  package.schema.v2.json                     # package JSON Schema from Ranges.io
+  package/                                   # YAML source (export-source)
   AGENTS.md, CLAUDE.md                       # this package's conventions
   .github/workflows/publish-rangesio-package.yml   # release -> publish; manual run -> dry run
   .github/workflows/validate-rangesio-package.yml  # pull request -> build and validate
@@ -23,10 +22,10 @@ Check each one, and help the user fix whatever is missing:
 
 - `gh auth status` succeeds, and the account can create repositories in the target organization.
 - `uv` is installed. Install `riocli` with `uv tool install git+https://github.com/joswr1ght/riocli`
-  and confirm that `riocli help` lists `export-yaml`.
-- The user has downloaded two files after signing in at <https://ranges.io/development>:
-  - an **API key** for the workspace that owns the package;
-  - the **Author Schema**, `package.schema.v2.json` (not `package.openapi.json`).
+  and confirm that `riocli help` lists `export-source`.
+- The user has downloaded an **API key** for the workspace that owns the package, after signing in
+  at <https://ranges.io/development>. riocli bundles the package JSON Schema, so no schema download
+  is needed.
 - Optional: `prek` (or `pre-commit`) for the local validation hook.
 
 ## 2. Store the API key outside the repository
@@ -71,18 +70,17 @@ cd NAME
 ## 4. Pull the package and convert it to YAML
 
 ```bash
-cp /path/to/package.schema.v2.json .
 mkdir -p ~/.rio/backups
 riocli export-package --packageid ID --output-file ~/.rio/backups/ID-onboarding.json
-riocli export-yaml --packageid ID --output-dir package
-riocli build-yaml --source-dir package --schema-file package.schema.v2.json --output-file /tmp/package.json
+riocli export-source --packageid ID --output-dir package
+riocli build-source --source-dir package --output-file /tmp/package.json
 ```
 
 - The JSON export is the restore point from before the repository existed. Keep it outside the
   repository: it is a full copy of the answers. The `.gitignore` template also keeps `package.json`
   and `package_export*.json` out of the repository root.
-- `export-yaml --packageid` records the ID in `riocli.packageId`, so releases replace this package.
-- `build-yaml` must pass. If it fails on schema errors that the live package already has, show the
+- `export-source --packageid` records the ID in `riocli.packageId`, so releases replace this package.
+- `build-source` must pass. If it fails on schema errors that the live package already has, show the
   errors to the user. Fix them in the YAML (that is usually the right fix), or stop and ask.
 - Spot-check a few challenge files with the user: briefings and hints should read as Markdown
   blocks, and the triggers in `package.yaml` should name `ref:group:` and `ref:challenge:` files.
@@ -102,8 +100,8 @@ Copy the templates from this skill's `templates/` directory:
 
 - Set `RIOCLI_REF` in both workflows to the full commit SHA of the riocli version you installed:
   `git ls-remote https://github.com/joswr1ght/riocli refs/heads/main`.
-- If `package/` or the schema file live elsewhere, change `SOURCE_DIR` and `SCHEMA_FILE` in both
-  workflows and the paths in `.pre-commit-config.yaml`.
+- If `package/` lives elsewhere, change `SOURCE_DIR` in both workflows and the paths in
+  `.pre-commit-config.yaml`.
 - Fill in `AGENTS.md` from the package itself: list the groups and their unlock triggers, the title
   convention, the points per difficulty, the flag prefix, and the penalty settings. Find them in
   the YAML. Ask the user where the course material lives and how to get an environment for
@@ -154,14 +152,13 @@ gh run watch --repo ORG/NAME "$(gh run list --repo ORG/NAME --workflow publish-r
 
 The run summary must say **No differences found**. That proves the YAML rebuilds the live package
 exactly, ignoring the tokens the server generates. If it lists changes, run the same comparison
-locally with `riocli publish-yaml --source-dir package --schema-file package.schema.v2.json
---dry-run`, find the cause, and fix it before anyone publishes. Do not publish a release until the
+locally with `riocli publish-source --source-dir package --dry-run`, find the cause, and fix it before anyone publishes. Do not publish a release until the
 dry run is clean.
 
 ## 8. First change and release
 
 Walk the user through one small change with the normal authoring workflow (see `SKILL.md`):
-branch, edit a challenge, `build-yaml`, open a pull request, and merge. Then publish a release:
+branch, edit a challenge, `build-source`, open a pull request, and merge. Then publish a release:
 
 ```bash
 gh release create vM01.01 --repo ORG/NAME --title vM01.01 --notes "..."
@@ -179,6 +176,6 @@ Ranges.io web UI.
   avatars uploaded again through the UI, and the new references copied into `package.yaml`.
 - **Files.** Package and challenge `files` are references to uploaded files (`riocli list-files`).
   The export does not carry their contents.
-- **Starting from a JSON file instead of a live package:** run `riocli export-yaml --packagefile
+- **Starting from a JSON file instead of a live package:** run `riocli export-source --packagefile
   FILE --output-dir package`. `riocli.packageId` stays empty, so the first release creates a new
   package and opens a pull request that records its ID.

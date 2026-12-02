@@ -17,8 +17,7 @@ concurrency:
 
 env:
   SOURCE_DIR: package
-  SCHEMA_FILE: package.schema.v2.json
-  # A riocli commit that includes publish-yaml. Pin a full commit SHA.
+  # A riocli commit that includes publish-source. Pin a full commit SHA.
   RIOCLI_REF: RIOCLI_COMMIT_SHA
 
 # An explicit shell adds pipefail, so a failing command piped into tee fails the step.
@@ -60,11 +59,11 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          args=(--source-dir "$SOURCE_DIR" --schema-file "$SCHEMA_FILE")
+          args=(--source-dir "$SOURCE_DIR")
           if [ "$EVENT" != release ]; then
             args+=(--dry-run)
           fi
-          riocli publish-yaml "${args[@]}" | tee publish.log
+          riocli publish-source "${args[@]}" | tee publish.log
           {
             echo "## Ranges.io publish ($EVENT)"
             echo '```text'
@@ -73,7 +72,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Save the pre-publish backup
-        # publish-yaml saves the replaced package before the PUT; keep it even if the publish failed.
+        # publish-source saves the replaced package before the PUT; keep it even if the publish failed.
         # It holds every answer, so anyone who can read this repository can download it.
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2

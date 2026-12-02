@@ -5,10 +5,8 @@ This repository is the source of the Ranges.io package for COURSE. Authoring and
 
 ## Layout
 
-- `package/`: YAML source (`riocli export-yaml` layout). `package/package.yaml` holds
+- `package/`: YAML source (`riocli export-source` layout). `package/package.yaml` holds
   `riocli.packageId`, the package that releases replace.
-- `package.schema.v2.json`: the Ranges.io package JSON Schema, downloaded from
-  <https://ranges.io/development>.
 - `.github/workflows/publish-rangesio-package.yml`: publishes the package when a GitHub release is
   published.
 - `drafts/`: review files for challenge drafts and verification notes (not part of the package).
@@ -16,8 +14,8 @@ This repository is the source of the Ranges.io package for COURSE. Authoring and
 ## Commands
 
 ```bash
-riocli build-yaml --source-dir package --output-file /tmp/package.json --schema-file package.schema.v2.json
-riocli publish-yaml --source-dir package --schema-file package.schema.v2.json --dry-run
+riocli build-source --source-dir package --output-file /tmp/package.json
+riocli publish-source --source-dir package --dry-run
 ```
 
 ## Conventions

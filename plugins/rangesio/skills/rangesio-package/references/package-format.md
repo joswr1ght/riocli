@@ -1,8 +1,9 @@
 # Package format
 
 The package export is a JSON document validated by `package.schema.v2.json` (JSON Schema draft
-2020-12). This is a working summary; the schema is authoritative. Look up a field in the schema
-with, for example, `jq '."$defs".challenge' package.schema.v2.json`.
+2020-12), which riocli bundles. This is a working summary; the schema is authoritative. Look up a
+field in it with, for example,
+`curl -fsSL https://ranges.io/schema/package.schema.v2.json | jq '."$defs".challenge'`.
 
 ## Package
 

@@ -1,19 +1,20 @@
 # YAML source
 
-`riocli export-yaml` splits a package into one YAML file per challenge so changes are easy to
-review, and `riocli build-yaml` assembles the files into the JSON export that Ranges.io imports.
+`riocli export-source` splits a package into one YAML file per challenge so changes are easy to
+review, and `riocli build-source` assembles the files into the JSON export that Ranges.io imports.
+YAML is the default (and so far only) `--format` of the `*-source` commands.
 
 ## Create the source
 
 ```bash
 # From the live package; records its ID in riocli.packageId
-riocli export-yaml --packageid PACKAGE_ID --output-dir package
+riocli export-source --packageid PACKAGE_ID --output-dir package
 
 # From an export file; riocli.packageId stays empty, so the first publish creates a new package
-riocli export-yaml --packagefile package_export.json --output-dir package
+riocli export-source --packagefile package_export.json --output-dir package
 ```
 
-`export-yaml` refuses to write into a non-empty directory. Commit the directory as the start of the
+`export-source` refuses to write into a non-empty directory. Commit the directory as the start of the
 package history.
 
 ## Layout
@@ -30,8 +31,8 @@ package/
 
 ```yaml
 riocli:
-  packageId: 0b6f...         # package that publish-yaml replaces; empty means create a new one
-  lineEndings: crlf          # crlf or lf; build-yaml converts text back to this
+  packageId: 0b6f...         # package that publish-source replaces; empty means create a new one
+  lineEndings: crlf          # crlf or lf; build-source converts text back to this
 groups:
 - getting-started            # directory names under groups/, in package order
 - web-application
@@ -88,7 +89,7 @@ hints:
   paragraph can render as a hard break. Quote
   single-line values that YAML would otherwise read as another type: `'3'`, `'yes'`, `'@team'`,
   `'null'`. An `Integer` answer value must be an unquoted number.
-- **IDs.** Group and challenge files carry no `id` or `token`. `build-yaml` numbers groups
+- **IDs.** Group and challenge files carry no `id` or `token`. `build-source` numbers groups
   `package_1_group_N` and challenges `package_1_group_N_challenge_M` by position, which is also what
   the service does on import, and the service generates tokens. Other IDs (dimensions, triggers,
   conditions, effects, stories) stay as written in `package.yaml`.
@@ -115,12 +116,12 @@ hints:
 ## Build and compare
 
 ```bash
-riocli build-yaml --source-dir package --output-file /tmp/package.json --schema-file package.schema.v2.json
-riocli publish-yaml --source-dir package --schema-file package.schema.v2.json --dry-run
+riocli build-source --source-dir package --output-file /tmp/package.json
+riocli publish-source --source-dir package --dry-run
 ```
 
 The dry run compares the build with the live package and lists changed field paths, without
 answer values. Changes nobody made in the YAML (for example, someone edited the package in the
 web UI) mean the live package has drifted: export it to a temporary directory with
-`export-yaml --packageid`, compare it with the source, and bring the wanted edits into the YAML
+`export-source --packageid`, compare it with the source, and bring the wanted edits into the YAML
 before publishing, because a publish replaces the whole package.

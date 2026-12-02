@@ -26,18 +26,16 @@ These findings shape the milestone below and are recorded so later work does not
 
 ## Documentation access
 
-Authors can sign in at the [Ranges.io Development page](https://ranges.io/development) to download the API documentation
-and package JSON Schema.
-These documents are author-supplied files, not repository contents or files distributed with `riocli`.
-Locally downloaded copies can remain in the ignored `schema/` directory or another author-selected location.
+Authors can sign in at the [Ranges.io Development page](https://ranges.io/development) to download the API
+documentation.
+Ranges.io serves the package JSON Schema publicly at <https://ranges.io/schema/package.schema.v2.json>.
+`riocli` bundles a copy in `riocli_schema/package.schema.v2.json`, installed with the tool, so package repositories do not
+keep their own copies. A riocli release refreshes it.
 
-Commands that perform schema validation should accept an optional `--schema-file FILE`, pointing to the downloaded
-package
-JSON Schema (`package.schema.v2.json`), not the OpenAPI document (`package.openapi.json`).
-When omitted, look for `schema/package.schema.v2.json` beside `riocli.py`.
-An explicit path takes precedence; an invalid explicit path should fail rather than fall back to another schema.
-There is no bundled schema or automatic download.
-Once the schema is downloaded, local validation needs neither a token nor network access.
+Commands that perform schema validation use the bundled schema and accept an optional `--schema-file FILE` for another
+copy of the package JSON Schema (not the OpenAPI document, `package.openapi.json`).
+An explicit path takes precedence; an invalid explicit path should fail rather than fall back to the bundled schema.
+There is no automatic download, so local validation needs neither a token nor network access.
 
 ## Observed API behavior
 
@@ -146,12 +144,12 @@ pointer challenges that resolve to an existing non-pointer challenge.
 The server remains authoritative; the local check exists to catch errors quickly and without credentials.
 Authoring warnings such as missing hints can be added later behind a `--strict` option.
 
-Read the schema at run time from `--schema-file`, or from `schema/package.schema.v2.json` beside `riocli.py` when
-omitted.
-Resolve explicit relative paths against the working directory; resolve the fallback relative to the script location.
+Read the schema at run time from `--schema-file`, or from the bundled `riocli_schema/package.schema.v2.json` beside
+`riocli.py` when omitted.
+Resolve explicit relative paths against the working directory; resolve the bundled copy relative to the script location.
 Report unreadable files, malformed JSON, and invalid or unsupported schemas through `RiocliError`.
-If the fallback file is missing, raise `RiocliError` explaining both the `--schema-file` option and the Development page
-download location. Never skip validation because a schema is unavailable.
+If the bundled file is missing, raise `RiocliError` suggesting a reinstall or the `--schema-file` option.
+Never skip validation because a schema is unavailable.
 Do not fetch remote references during validation; unresolved external references should produce a clear error.
 
 ### 6. Add `update-package`
@@ -159,7 +157,7 @@ Do not fetch remote references during validation; unresolved external references
 Add `update-package --packageid ID --packagefile FILE [--schema-file FILE] [--dry-run]`.
 The command should run in this order:
 
-1. Validate the local file using the explicit or fallback schema and the same checks as `validate-package`.
+1. Validate the local file using the explicit or bundled schema and the same checks as `validate-package`.
 2. Fetch the remote package. If its status is `archived`, or its permissions do not include `package.edit`, raise a
    clear error instead of sending a PUT that returns `APIKEYFORB`.
 3. Show a field-path summary of the differences between the fresh remote export and the local file.
@@ -178,7 +176,6 @@ A separate `diff-package` command is not needed.
 Comparing two local files is covered by exporting and using `git diff`, and comparing local to remote is covered by
 `update-package --dry-run`.
 A schema is required for both a dry run and a real replacement, using the same lookup rules as `validate-package`.
-Commands without a schema-validation step do not require downloaded documentation.
 
 ### 7. Add `mark-package-ready`
 
@@ -200,24 +197,21 @@ These features come from the API documentation and were added after the mileston
   checksums. It lists only the calling user's uploads, and the upload time has no timezone.
 - `update-package`, `add-debrief-hints`, and `delete-debriefs` check the package's permissions for `package.edit`
   before writing a backup or sending a PUT. The check is skipped when the response has no permissions list.
-- `export-yaml`, `build-yaml`, and `publish-yaml` keep a package as a YAML source directory with one file per
-  challenge, rebuild it with positional IDs and `ref:` references resolved, and publish it by replacing the package in
+- `export-source`, `build-source`, and `publish-source` keep a package as a source directory with one file per
+  challenge (`--format yaml`, the default and only format so far), rebuild it with positional IDs and `ref:` references resolved, and publish it by replacing the package in
   `riocli.packageId` or importing a new one and recording its ID.
 
 The documentation's `GET /development/spec/package-openapi` download was not added.
-Its inlined package schema is incomplete and cannot replace the downloaded `package.schema.v2.json`.
+Its inlined package schema is incomplete and cannot replace `package.schema.v2.json`.
 
 ## Testing
 
 Each item should add regression tests using the existing `unittest` and mocked-request approach.
 Replace the integer challenge IDs in the current fixtures with strings, and add a fixture drawn from a real export that
 includes pointer challenges, stories, parameters, and every answer mode.
-Use small test-owned schemas for validation unit tests rather than committing downloaded documentation.
-Cover explicit-path precedence, the script-relative fallback from another working directory, missing and invalid schema
-files, and offline operation.
-The default regression suite should not require author downloads. Checks against the downloaded package schema can use
-an
-explicit path or the ignored fallback file and should be skipped when neither is available.
+Use small test-owned schemas for validation unit tests, and validate the fixture against the bundled schema.
+Cover explicit-path precedence, the script-relative bundled copy from another working directory, missing and invalid
+schema files, and offline operation.
 Run `uv run test_riocli.py` and `flake8 riocli.py test_riocli.py` before each commit.
 
 Live write tests should run only against a disposable package created by cloning in the web UI, with a backup taken

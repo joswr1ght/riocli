@@ -11,8 +11,7 @@ permissions:
 
 env:
   SOURCE_DIR: package
-  SCHEMA_FILE: package.schema.v2.json
-  # A riocli commit that includes build-yaml. Keep in step with publish-rangesio-package.yml.
+  # A riocli commit that includes build-source. Keep in step with publish-rangesio-package.yml.
   RIOCLI_REF: RIOCLI_COMMIT_SHA
 
 # An explicit shell adds pipefail, so a failing command piped into tee fails the step.
@@ -35,4 +34,4 @@ jobs:
         run: uv tool install "git+https://github.com/joswr1ght/riocli@${RIOCLI_REF}"
 
       - name: Build and validate
-        run: riocli build-yaml --source-dir "$SOURCE_DIR" --schema-file "$SCHEMA_FILE" --output-file "$RUNNER_TEMP/package.json"
+        run: riocli build-source --source-dir "$SOURCE_DIR" --output-file "$RUNNER_TEMP/package.json"

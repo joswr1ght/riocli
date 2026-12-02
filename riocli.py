@@ -17,6 +17,7 @@ import tempfile
 import argparse
 import configparser
 from datetime import datetime, timezone
+from typing import Callable, NamedTuple
 import requests
 import jsonschema
 import yaml
@@ -172,17 +173,17 @@ def readpackagefile(packagefile: str, validate: bool = True) -> dict:
 
 
 def _readschema(schemafile: str = None):
-    """Load a recognized JSON Schema without downloading documentation."""
+    """Load the package JSON Schema: schemafile, or the copy bundled with riocli."""
     path = pathlib.Path(schemafile) if schemafile is not None else (
-        pathlib.Path(__file__).resolve().parent / 'schema' / 'package.schema.v2.json')
+        pathlib.Path(__file__).resolve().parent / 'riocli_schema' / 'package.schema.v2.json')
     try:
         with path.open('r', encoding='utf-8') as f:
             schema = json.load(f)
     except OSError as e:
         guidance = ''
         if schemafile is None:
-            guidance = (' Download the package JSON Schema from https://ranges.io/development '
-                        'and save it there, or specify --schema-file FILE.')
+            guidance = (' The schema bundled with riocli is missing; reinstall riocli, '
+                        'or specify --schema-file FILE.')
         raise RiocliError(f'Cannot read schema file {path}: {e.strerror}.{guidance}')
     except (json.JSONDecodeError, UnicodeError) as e:
         raise RiocliError(f'Invalid JSON in schema file {path}: {e}')
@@ -242,7 +243,7 @@ def _semanticerrors(package: dict) -> list:
 
 
 def validatepackage(packagefile: str, schemafile: str = None) -> dict:
-    """Validate a local export with the author-supplied schema and known ID rules."""
+    """Validate a local export with the package JSON Schema and known ID rules."""
     package = readpackagefile(packagefile, validate=False)
     schema, validator = _readschema(schemafile)
     try:
@@ -1058,9 +1059,10 @@ def _writejson(package: dict, outputfile: str) -> None:
         raise RiocliError(f'Cannot write output file {outputfile}: {e}')
 
 
-def buildyamlfile(sourcedir: str, outputfile: str = None, schemafile: str = None) -> dict:
-    """Build the YAML source, validate it with the schema, and write or print the JSON."""
-    package, _ = buildyaml(sourcedir)
+def buildsourcefile(sourcedir: str, outputfile: str = None, schemafile: str = None,
+                    sourceformat: str = 'yaml') -> dict:
+    """Build a source directory, validate it with the schema, and write or print the JSON."""
+    package, _ = sourceformats[sourceformat].build(sourcedir)
     with tempfile.TemporaryDirectory() as directory:
         built = os.path.join(directory, 'package.json')
         _writejson(package, built)
@@ -1072,7 +1074,7 @@ def buildyamlfile(sourcedir: str, outputfile: str = None, schemafile: str = None
     return package
 
 
-def _setpackageid(sourcedir: str, packageid: str) -> None:
+def _setpackageidyaml(sourcedir: str, packageid: str) -> pathlib.Path:
     """Record a new package ID in package.yaml without rewriting the rest of the file."""
     packagefile = pathlib.Path(sourcedir) / 'package.yaml'
     text = packagefile.read_text(encoding='utf-8')
@@ -1081,16 +1083,32 @@ def _setpackageid(sourcedir: str, packageid: str) -> None:
         raise RiocliError(f'Created package {packageid}, but could not find riocli.packageId in {packagefile}. '
                           'Add it by hand before publishing again.')
     packagefile.write_text(updated, encoding='utf-8')
+    return packagefile
 
 
-def publishyaml(token: str, sourcedir: str, schemafile: str = None, dryrun: bool = False):
-    """Build the YAML source and replace the package it names, or create one.
+class SourceFormat(NamedTuple):
+    """The functions that read and write one source directory format."""
+
+    export: Callable  # (package, outputdir, packageid) -> list of written paths
+    build: Callable  # (sourcedir) -> (package, riocli settings)
+    setpackageid: Callable  # (sourcedir, packageid) -> path of the file updated
+
+
+sourceformats = {
+    'yaml': SourceFormat(exportyaml, buildyaml, _setpackageidyaml),
+}
+
+
+def publishsource(token: str, sourcedir: str, schemafile: str = None, dryrun: bool = False,
+                  sourceformat: str = 'yaml'):
+    """Build a source directory and replace the package it names, or create one.
 
     When riocli.packageId is set, replace that package with update-package's
     checks, diff, and backup. When it is empty, import a new package and record
-    its ID in package.yaml. Return a package response, or None when nothing was written.
+    its ID in the source. Return a package response, or None when nothing was written.
     """
-    package, settings = buildyaml(sourcedir)
+    handler = sourceformats[sourceformat]
+    package, settings = handler.build(sourcedir)
     packageid = settings.get('packageId') or ''
     with tempfile.TemporaryDirectory() as directory:
         built = os.path.join(directory, 'package.json')
@@ -1107,8 +1125,8 @@ def publishyaml(token: str, sourcedir: str, schemafile: str = None, dryrun: bool
     except (ValueError, TypeError, KeyError):
         raise RiocliError('A package may have been created, but the response has no package ID. '
                           'Find it with list-packages and add it to riocli.packageId before publishing again.')
-    _setpackageid(sourcedir, packageid)
-    print(f'Created package {packageid} and recorded it in {pathlib.Path(sourcedir) / "package.yaml"}.')
+    recorded = handler.setpackageid(sourcedir, packageid)
+    print(f'Created package {packageid} and recorded it in {recorded}.')
     return response
 
 
@@ -1289,9 +1307,9 @@ AVAILABLE SERVICES
        o add-package
        o validate-package
        o update-package
-       o export-yaml
-       o build-yaml
-       o publish-yaml
+       o export-source
+       o build-source
+       o publish-source
        o mark-package-ready
        o get-user-identity
        o list-files
@@ -1392,10 +1410,10 @@ DESCRIPTION
         validate-package checks a local export or API envelope without an API
         token or network access. All validation errors use dotted field paths.
 
-        --schema-file selects the downloaded package.schema.v2.json, not the
-        OpenAPI document. Otherwise, look in schema/ beside riocli.py.
-        Authors can download it after signing in at https://ranges.io/development.
-        A missing schema is an error; validation is never skipped.
+        Validation uses the package JSON Schema bundled with riocli, a copy of
+        https://ranges.io/schema/package.schema.v2.json. --schema-file selects
+        another copy of that schema (not the OpenAPI document). A missing
+        schema is an error; validation is never skipped.
 
 USAGE
 
@@ -1403,7 +1421,7 @@ USAGE
 
 EXAMPLE
 
-        riocli validate-package --packagefile package.json --schema-file schema.json
+        riocli validate-package --packagefile package.json
 
 """
 
@@ -1417,9 +1435,8 @@ DESCRIPTION
         without writing a backup or replacing the package. When nothing has
         changed, nothing is written.
 
-        --schema-file selects the downloaded package.schema.v2.json. Otherwise,
-        look in schema/ beside riocli.py. Download it after signing in at
-        https://ranges.io/development. Both dry runs and writes require a schema.
+        Validation uses the bundled package JSON Schema, or --schema-file;
+        see validate-package. Both dry runs and writes validate the package.
 
         A replacement saves the original export in ~/.rio/backups/, sends a
         full replacement, then retrieves the stored package and reports status.
@@ -1443,26 +1460,27 @@ EXAMPLE
 """
 
 
-def _parser_exportyaml_help(parser):
+def _parser_exportsource_help(parser):
     return f"""
 DESCRIPTION
 
-        export-yaml writes a package as a YAML source directory for editing
-        and version control: package.yaml, then groups/<group>/group.yaml and
-        one <challenge>.yaml file per challenge. Read the package from the
-        service with --packageid, or from a local export with --packagefile.
-        An existing, non-empty output directory is never overwritten.
+        export-source writes a package as a source directory for editing and
+        version control. Read the package from the service with --packageid,
+        or from a local export with --packagefile. An existing, non-empty
+        output directory is never overwritten. --format selects the file
+        format; yaml, the default, is the only one.
 
-        package.yaml and group.yaml list the group and challenge file names in
-        package order. Group and challenge IDs and server tokens are omitted;
-        build-yaml assigns positional IDs, as the service does. References to
-        a group or challenge become ref:group:<group> and
-        ref:challenge:<group>/<challenge>.
+        The yaml format writes package.yaml, then groups/<group>/group.yaml
+        and one <challenge>.yaml file per challenge. package.yaml and
+        group.yaml list the group and challenge file names in package order.
+        Group and challenge IDs and server tokens are omitted; build-source
+        assigns positional IDs, as the service does. References to a group or
+        challenge become ref:group:<group> and ref:challenge:<group>/<challenge>.
 
         Multi-line text is written as YAML literal blocks with LF line endings.
         riocli.lineEndings in package.yaml records whether the package used
-        CRLF, and build-yaml restores it. With --packageid, riocli.packageId
-        records the package that publish-yaml replaces.
+        CRLF, and build-source restores it. With --packageid, riocli.packageId
+        records the package that publish-source replaces.
 
 USAGE
 
@@ -1470,23 +1488,24 @@ USAGE
 
 EXAMPLE
 
-        riocli export-yaml --packageid ID --output-dir package
-        riocli export-yaml --packagefile package.json --output-dir package
+        riocli export-source --packageid ID --output-dir package
+        riocli export-source --packagefile package.json --output-dir package
 
 """
 
 
-def _parser_buildyaml_help(parser):
+def _parser_buildsource_help(parser):
     return f"""
 DESCRIPTION
 
-        build-yaml assembles a YAML source directory into a package export,
-        validates it like validate-package, and writes the JSON to stdout or
-        to --output-file. The output file is build output and is replaced.
+        build-source assembles a source directory written by export-source
+        into a package export, validates it like validate-package, and writes
+        the JSON to stdout or to --output-file. The output file is build
+        output and is replaced. --format must match the source; yaml is the
+        default.
 
         Missing or unlisted group and challenge files, and ref: values that
-        name no group or challenge, are errors. Validation requires the
-        package JSON Schema; see validate-package for --schema-file.
+        name no group or challenge, are errors.
 
 USAGE
 
@@ -1494,21 +1513,21 @@ USAGE
 
 EXAMPLE
 
-        riocli build-yaml --source-dir package --output-file package.json
+        riocli build-source --source-dir package --output-file package.json
 
 """
 
 
-def _parser_publishyaml_help(parser):
+def _parser_publishsource_help(parser):
     return f"""
 DESCRIPTION
 
-        publish-yaml builds a YAML source directory and sends it to the
-        service. When riocli.packageId in package.yaml is set, it replaces
-        that package with the same validation, permission check, change
-        summary, and backup as update-package. When riocli.packageId is
-        empty, it imports a new package and writes the new ID into
-        package.yaml; commit that change so the next publish replaces the
+        publish-source builds a source directory and sends it to the service.
+        When riocli.packageId in the source is set, it replaces that package
+        with the same validation, permission check, change summary, and backup
+        as update-package. When riocli.packageId is empty, it imports a new
+        package and writes the new ID into the source (package.yaml for the
+        yaml format); commit that change so the next publish replaces the
         same package.
 
         --dry-run builds and validates, then shows the changes or reports
@@ -1521,8 +1540,8 @@ USAGE
 
 EXAMPLE
 
-        riocli publish-yaml --source-dir package --dry-run
-        riocli publish-yaml --source-dir package
+        riocli publish-source --source-dir package --dry-run
+        riocli publish-source --source-dir package
 
 """
 
@@ -1807,30 +1826,33 @@ def _parse_process():
     parser_updatepackage.add_argument('--dry-run', action='store_true')
     parser_updatepackage.epilog = _parser_updatepackage_help(parser_updatepackage)
 
-    # export-yaml
-    parser_exportyaml = packagesubparser.add_parser('export-yaml',
-                                                    formatter_class=argparse.RawTextHelpFormatter)
-    exportyamlsource = parser_exportyaml.add_mutually_exclusive_group(required=True)
-    exportyamlsource.add_argument('-p', '--packageid', type=str)
-    exportyamlsource.add_argument('-f', '--packagefile', type=str)
-    parser_exportyaml.add_argument('--output-dir', type=str, required=True)
-    parser_exportyaml.epilog = _parser_exportyaml_help(parser_exportyaml)
+    # export-source
+    parser_exportsource = packagesubparser.add_parser('export-source',
+                                                      formatter_class=argparse.RawTextHelpFormatter)
+    exportsourcefrom = parser_exportsource.add_mutually_exclusive_group(required=True)
+    exportsourcefrom.add_argument('-p', '--packageid', type=str)
+    exportsourcefrom.add_argument('-f', '--packagefile', type=str)
+    parser_exportsource.add_argument('--output-dir', type=str, required=True)
+    parser_exportsource.add_argument('--format', dest='sourceformat', choices=sorted(sourceformats), default='yaml')
+    parser_exportsource.epilog = _parser_exportsource_help(parser_exportsource)
 
-    # build-yaml
-    parser_buildyaml = packagesubparser.add_parser('build-yaml',
-                                                   formatter_class=argparse.RawTextHelpFormatter)
-    parser_buildyaml.add_argument('--source-dir', type=str, required=True)
-    parser_buildyaml.add_argument('--output-file', type=str)
-    parser_buildyaml.add_argument('--schema-file', type=str)
-    parser_buildyaml.epilog = _parser_buildyaml_help(parser_buildyaml)
-
-    # publish-yaml
-    parser_publishyaml = packagesubparser.add_parser('publish-yaml',
+    # build-source
+    parser_buildsource = packagesubparser.add_parser('build-source',
                                                      formatter_class=argparse.RawTextHelpFormatter)
-    parser_publishyaml.add_argument('--source-dir', type=str, required=True)
-    parser_publishyaml.add_argument('--schema-file', type=str)
-    parser_publishyaml.add_argument('--dry-run', action='store_true')
-    parser_publishyaml.epilog = _parser_publishyaml_help(parser_publishyaml)
+    parser_buildsource.add_argument('--source-dir', type=str, required=True)
+    parser_buildsource.add_argument('--output-file', type=str)
+    parser_buildsource.add_argument('--schema-file', type=str)
+    parser_buildsource.add_argument('--format', dest='sourceformat', choices=sorted(sourceformats), default='yaml')
+    parser_buildsource.epilog = _parser_buildsource_help(parser_buildsource)
+
+    # publish-source
+    parser_publishsource = packagesubparser.add_parser('publish-source',
+                                                       formatter_class=argparse.RawTextHelpFormatter)
+    parser_publishsource.add_argument('--source-dir', type=str, required=True)
+    parser_publishsource.add_argument('--schema-file', type=str)
+    parser_publishsource.add_argument('--dry-run', action='store_true')
+    parser_publishsource.add_argument('--format', dest='sourceformat', choices=sorted(sourceformats), default='yaml')
+    parser_publishsource.epilog = _parser_publishsource_help(parser_publishsource)
 
     # mark-package-ready
     parser_markpackageready = packagesubparser.add_parser('mark-package-ready',
@@ -1867,13 +1889,13 @@ def _parse_process():
             print('Package is valid.')
             return 0
 
-        if args.command == 'build-yaml':
-            buildyamlfile(args.source_dir, args.output_file, args.schema_file)
+        if args.command == 'build-source':
+            buildsourcefile(args.source_dir, args.output_file, args.schema_file, args.sourceformat)
             return 0
 
-        if args.command == 'export-yaml' and args.packagefile:
-            exportyaml(readpackagefile(args.packagefile), args.output_dir)
-            print(f'Wrote YAML source to {args.output_dir}.')
+        if args.command == 'export-source' and args.packagefile:
+            sourceformats[args.sourceformat].export(readpackagefile(args.packagefile), args.output_dir)
+            print(f'Wrote {args.sourceformat} source to {args.output_dir}.')
             return 0
 
         if args.command == 'list-profiles':
@@ -1902,11 +1924,12 @@ def _parse_process():
             stored = updatepackage(token, args.packageid, args.packagefile, args.schema_file, args.dry_run)
             if stored is not None:
                 printpackagestatus(stored)
-        elif args.command == 'export-yaml':
-            exportyaml(exportpackage(token, args.packageid), args.output_dir, args.packageid)
-            print(f'Wrote YAML source to {args.output_dir}.')
-        elif args.command == 'publish-yaml':
-            stored = publishyaml(token, args.source_dir, args.schema_file, args.dry_run)
+        elif args.command == 'export-source':
+            sourceformats[args.sourceformat].export(exportpackage(token, args.packageid), args.output_dir,
+                                                    args.packageid)
+            print(f'Wrote {args.sourceformat} source to {args.output_dir}.')
+        elif args.command == 'publish-source':
+            stored = publishsource(token, args.source_dir, args.schema_file, args.dry_run, args.sourceformat)
             if stored is not None:
                 printpackagestatus(stored)
         elif args.command == 'mark-package-ready':

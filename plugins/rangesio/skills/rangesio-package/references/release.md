@@ -4,7 +4,7 @@ A package repository publishes its YAML source to Ranges.io from GitHub Actions,
 [templates/publish-rangesio-package.yml](../templates/publish-rangesio-package.yml):
 
 - **Publishing a GitHub release** builds the source at the release tag, validates it, and runs
-  `riocli publish-yaml`:
+  `riocli publish-source`:
   - If `riocli.packageId` in `package.yaml` is set, it replaces that package. The log lists the
     changed field paths (never answer values), and the run uploads a backup of the previous
     package as an artifact.
@@ -19,12 +19,12 @@ A package repository publishes its YAML source to Ranges.io from GitHub Actions,
 
 [onboarding.md](onboarding.md) walks through the whole setup for an existing package. In short:
 
-1. Create the YAML source (`riocli export-yaml`, see [yaml-source.md](yaml-source.md)) and commit
-   it with the package JSON Schema at the repository root (`package.schema.v2.json`). Keep the
-   repository private: it holds every answer.
+1. Create the YAML source (`riocli export-source`, see [yaml-source.md](yaml-source.md)) and commit
+   it. Keep the repository private: it holds every answer. riocli bundles the package JSON Schema,
+   so the repository needs no copy of it.
 1. Copy `templates/publish-rangesio-package.yml` and `templates/validate-rangesio-package.yml` to
-   `.github/workflows/`. Set `SOURCE_DIR` and `SCHEMA_FILE` if the paths differ, and set
-   `RIOCLI_REF` to a full riocli commit SHA that includes `publish-yaml`
+   `.github/workflows/`. Set `SOURCE_DIR` if the source lives elsewhere, and set
+   `RIOCLI_REF` to a full riocli commit SHA that includes `publish-source`
    (`git ls-remote https://github.com/joswr1ght/riocli refs/heads/main`).
 1. Create a `rangesio` environment (Settings, Environments) and add the API key as the
    environment secret `RIO_API_KEY`:
