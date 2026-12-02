@@ -1,0 +1,13 @@
+{
+  "extraKnownMarketplaces": {
+    "riocli": {
+      "source": {
+        "source": "github",
+        "repo": "joswr1ght/riocli"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "rangesio@riocli": true
+  }
+}

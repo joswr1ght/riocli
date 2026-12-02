@@ -246,8 +246,10 @@ Install it from this repository's plugin marketplace:
 /plugin install rangesio@riocli
 ```
 
-Then ask Claude Code to work on a package, for example "Draft two new challenges for Lab 1.3" or "Set up a release workflow for this package."
-`plugins/rangesio/skills/rangesio-package/templates/` holds a GitHub Actions workflow that publishes a package's YAML source when a GitHub release is published.
+To move an existing package into the YAML workflow, ask Claude Code to "onboard my Ranges.io package into a new repository."
+The skill walks through creating a private repository, storing the API key (locally in `~/.rio/credentials`, and in GitHub as the `RIO_API_KEY` environment secret), exporting the package to YAML, adding the release workflows, and confirming a clean dry run before the first release.
+After that, ask it to work on the package, for example "Draft two new challenges for Lab 3."
+`plugins/rangesio/skills/rangesio-package/templates/` holds the GitHub Actions workflows: one publishes the YAML source when a GitHub release is published, and one validates it on pull requests.
 
 ## Testing
 

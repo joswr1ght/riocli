@@ -1,0 +1,33 @@
+# Builds the YAML source and validates it against the package schema. Needs no API key.
+name: Validate package
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  SOURCE_DIR: package
+  SCHEMA_FILE: package.schema.v2.json
+  # A riocli commit that includes build-yaml. Keep in step with publish-rangesio-package.yml.
+  RIOCLI_REF: RIOCLI_COMMIT_SHA
+
+jobs:
+  validate:
+    name: Build and validate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+
+      - name: Install riocli
+        run: uv tool install "git+https://github.com/joswr1ght/riocli@${RIOCLI_REF}"
+
+      - name: Build and validate
+        run: riocli build-yaml --source-dir "$SOURCE_DIR" --schema-file "$SCHEMA_FILE" --output-file "$RUNNER_TEMP/package.json"

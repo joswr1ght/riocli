@@ -1,6 +1,6 @@
 ---
 name: rangesio-package
-description: Author, review, and release Ranges.io CTF packages with riocli. Use when the user wants to create, update, or review Ranges.io challenges, questions, hints, answers, groups, triggers, or debriefs; convert a package export between JSON and a YAML source directory; set up or run a release workflow that publishes a package; or look up Ranges.io package schema, answer modes, scoring, penalties, or API behavior.
+description: Author, review, and release Ranges.io CTF packages with riocli. Use when the user wants to create, update, or review Ranges.io challenges, questions, hints, answers, groups, triggers, or debriefs; convert a package export between JSON and a YAML source directory; onboard an existing package into a new repository with a YAML-driven release workflow; set up or run a release workflow that publishes a package; or look up Ranges.io package schema, answer modes, scoring, penalties, or API behavior.
 ---
 
 # Ranges.io package authoring
@@ -9,6 +9,22 @@ A Ranges.io package is a CTF game: groups of challenges, each with a briefing (t
 answer, optional hints, and scoring. Packages are kept under version control as a YAML source
 directory and released to Ranges.io with `riocli`. You help the author draft and verify challenges,
 edit the YAML, and release it.
+
+## Onboarding an existing package
+
+If the user has a package in Ranges.io (or an exported JSON file) but no repository with its YAML
+source yet, walk them through [references/onboarding.md](references/onboarding.md):
+
+1. Check the prerequisites.
+1. Store the API key outside the repository.
+1. Create and clone a private repository.
+1. Export the package and convert it to YAML.
+1. Add the workflows and conventions file.
+1. Configure the GitHub environment and secret.
+1. Prove a clean dry run before the first release.
+
+Use the same guide when the user asks how to start, or when the current directory has no
+`package.yaml`.
 
 ## Before you start
 
@@ -20,8 +36,7 @@ edit the YAML, and release it.
 1. Find the YAML source directory (it holds `package.yaml`) and the package JSON Schema
    (`package.schema.v2.json`, downloaded from <https://ranges.io/development>). Every build
    validates against the schema; never skip validation.
-1. If the package has no YAML source yet, create it with `riocli export-yaml` (see
-   [references/yaml-source.md](references/yaml-source.md)).
+1. If the package has no YAML source yet, onboard it first (see above).
 
 Commands that call the API need an API key in `~/.rio/credentials` (see
 [references/api-and-cli.md](references/api-and-cli.md)). Local commands (`export-yaml --packagefile`,
@@ -73,6 +88,8 @@ Read [references/authoring.md](references/authoring.md) before drafting. The ess
 
 ## References
 
+- [references/onboarding.md](references/onboarding.md): move an existing package into a new
+  repository, with the release workflow, API key setup, and first dry run.
 - [references/yaml-source.md](references/yaml-source.md): YAML source layout, `ref:` references,
   adding, moving, and deleting challenges.
 - [references/package-format.md](references/package-format.md): package, group, and challenge
@@ -83,7 +100,6 @@ Read [references/authoring.md](references/authoring.md) before drafting. The ess
   `riocli` command, and service behaviors to plan around.
 - [references/release.md](references/release.md): the GitHub Actions release workflow and how to
   set it up in a package repository.
-- [templates/publish-rangesio-package.yml](templates/publish-rangesio-package.yml): the release
-  workflow to copy into `.github/workflows/`.
-- [templates/AGENTS.template.md](templates/AGENTS.template.md): a starting point for a package repository's
-  conventions file.
+- [templates/](templates/): the publish and validate workflows, `.gitignore`, the pre-commit hook,
+  `.claude/settings.json` that enables this plugin, and an `AGENTS.md` starting point. The
+  onboarding guide says where each one goes.
