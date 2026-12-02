@@ -200,6 +200,9 @@ These features come from the API documentation and were added after the mileston
   checksums. It lists only the calling user's uploads, and the upload time has no timezone.
 - `update-package`, `add-debrief-hints`, and `delete-debriefs` check the package's permissions for `package.edit`
   before writing a backup or sending a PUT. The check is skipped when the response has no permissions list.
+- `export-yaml`, `build-yaml`, and `publish-yaml` keep a package as a YAML source directory with one file per
+  challenge, rebuild it with positional IDs and `ref:` references resolved, and publish it by replacing the package in
+  `riocli.packageId` or importing a new one and recording its ID.
 
 The documentation's `GET /development/spec/package-openapi` download was not added.
 Its inlined package schema is incomplete and cannot replace the downloaded `package.schema.v2.json`.

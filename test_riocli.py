@@ -3,6 +3,7 @@
 # dependencies = [
 #     "requests",
 #     "jsonschema>=4.18",
+#     "pyyaml",
 # ]
 # ///
 
@@ -1096,6 +1097,224 @@ class EditPermissionTests(unittest.TestCase):
                     patch.object(riocli, '_backuppackage'):
                 riocli.deletedebriefs('token', 'example')
                 self.assertEqual(request.call_args.args[1], 'PUT')
+
+
+class YamlSourceTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = pathlib.Path(directory.name)
+        self.source = self.root / 'source'
+        home = patch.object(pathlib.Path, 'home', return_value=self.root)
+        home.start()
+        self.addCleanup(home.stop)
+        stderr = contextlib.redirect_stderr(io.StringIO())
+        stderr.__enter__()
+        self.addCleanup(stderr.__exit__, None, None, None)
+        self.schemafile = self.root / 'schema.json'
+        self.schemafile.write_text(json.dumps({
+            '$schema': 'https://json-schema.org/draft/2020-12/schema', 'type': 'object',
+            'required': ['name', 'groups'], 'properties': {'name': {'type': 'string'}},
+        }), encoding='utf-8')
+        self.package = {
+            'name': 'Example', 'id': 'package_1', 'token': 'server', 'notes': '',
+            'groups': [
+                {'id': 'g1', 'name': 'First Group', 'unlock': {'mode': 'Unlocked'}, 'challenges': [
+                    {'id': '1', 'token': 'server', 'shortTitle': 'Lab 1.1 - Find It',
+                     'briefing': 'Line one\r\n\r\n```\r\nlog\tfield  \r\n```',
+                     'answer': {'mode': 'Case sensitive', 'answers': [{'correct': True, 'value': '1'}]},
+                     'hints': {'options': [{'title': 'Hint 1', 'content': 'Look. '}], 'penalty': 1}},
+                    {'id': '2', 'shortTitle': 'Lab 1.1 - Find It', 'briefing': 'Same title',
+                     'answer': {'mode': 'Integer', 'answers': [{'correct': True, 'value': 3}]}},
+                    {'id': '3', 'shortTitle': 'Pointer', 'pointsTo': '1'}]},
+                {'id': 'g2', 'name': 'Second Group', 'challenges': [],
+                 'unlock': {'mode': 'Progressive', 'groups': ['g1'], 'percentage': 100}}],
+            'triggers': [{'id': 't1', 'conditions': [{'type': 'CHALLENGES', 'targets': ['2']}],
+                          'effects': [{'type': 'GROUP_UNLOCK', 'targets': ['g2']}]}],
+        }
+
+    def expected(self):
+        """The package as the service would store it: positional IDs and no tokens."""
+        expected = copy.deepcopy(self.package)
+        del expected['token']
+        del expected['groups'][0]['challenges'][0]['token']
+        ids = {'g1': 'package_1_group_1', 'g2': 'package_1_group_2', '1': 'package_1_group_1_challenge_1',
+               '2': 'package_1_group_1_challenge_2', '3': 'package_1_group_1_challenge_3'}
+        for group in expected['groups']:
+            group['id'] = ids[group['id']]
+            for challenge in group['challenges']:
+                challenge['id'] = ids[challenge['id']]
+        expected['groups'][0]['challenges'][2]['pointsTo'] = ids['1']
+        expected['groups'][1]['unlock']['groups'] = [ids['g1']]
+        expected['triggers'][0]['conditions'][0]['targets'] = [ids['2']]
+        expected['triggers'][0]['effects'][0]['targets'] = [ids['g2']]
+        return expected
+
+    def export(self):
+        riocli.exportyaml(copy.deepcopy(self.package), str(self.source), 'uuid-1')
+
+    def test_round_trip_restores_text_ids_and_references(self):
+        self.export()
+        package, settings = riocli.buildyaml(str(self.source))
+        self.assertEqual(package, self.expected())
+        self.assertEqual(settings, {'packageId': 'uuid-1', 'lineEndings': 'crlf'})
+
+    def test_layout_is_readable(self):
+        self.export()
+        top = (self.source / 'package.yaml').read_text(encoding='utf-8')
+        self.assertTrue(top.startswith("riocli:\n  packageId: uuid-1\n  lineEndings: crlf\n"))
+        self.assertIn('- first-group\n- second-group\n', top)
+        self.assertIn('- ref:group:second-group', top)
+        self.assertIn('- ref:challenge:first-group/lab-1-1-find-it-2', top)
+        self.assertNotIn('token', top)
+        group = self.source / 'groups' / 'first-group'
+        self.assertEqual(sorted(path.name for path in group.iterdir()),
+                         ['group.yaml', 'lab-1-1-find-it-2.yaml', 'lab-1-1-find-it.yaml', 'pointer.yaml'])
+        challenge = (group / 'lab-1-1-find-it.yaml').read_text(encoding='utf-8')
+        self.assertTrue(challenge.startswith('shortTitle: Lab 1.1 - Find It\nbriefing: |-\n  Line one\n'))
+        self.assertIn("value: '1'", challenge)
+        self.assertNotIn('\r', challenge)
+
+    def test_lf_package_stays_lf(self):
+        self.package['groups'][0]['challenges'][0]['briefing'] = 'One\nTwo'
+        self.export()
+        package, settings = riocli.buildyaml(str(self.source))
+        self.assertEqual(settings['lineEndings'], 'lf')
+        self.assertEqual(package['groups'][0]['challenges'][0]['briefing'], 'One\nTwo')
+
+    def test_answer_equal_to_an_id_is_not_a_reference(self):
+        self.export()
+        challenge = self.source / 'groups' / 'first-group' / 'lab-1-1-find-it.yaml'
+        self.assertIn("value: '1'", challenge.read_text(encoding='utf-8'))
+        package, _ = riocli.buildyaml(str(self.source))
+        self.assertEqual(package['groups'][0]['challenges'][0]['answer']['answers'][0]['value'], '1')
+
+    def test_export_refuses_nonempty_directory(self):
+        self.source.mkdir()
+        (self.source / 'notes.txt').write_text('keep', encoding='utf-8')
+        with self.assertRaisesRegex(riocli.RiocliError, 'not empty'):
+            self.export()
+        self.assertEqual((self.source / 'notes.txt').read_text(encoding='utf-8'), 'keep')
+
+    def test_reorder_and_insert_follow_the_lists(self):
+        self.export()
+        group = self.source / 'groups' / 'first-group'
+        (group / 'new.yaml').write_text('shortTitle: New\nbriefing: Added\n', encoding='utf-8')
+        (group / 'group.yaml').write_text((group / 'group.yaml').read_text(encoding='utf-8').replace(
+            '- lab-1-1-find-it\n', '- new\n- lab-1-1-find-it\n'), encoding='utf-8')
+        package, _ = riocli.buildyaml(str(self.source))
+        challenges = package['groups'][0]['challenges']
+        self.assertEqual([c['shortTitle'] for c in challenges],
+                         ['New', 'Lab 1.1 - Find It', 'Lab 1.1 - Find It', 'Pointer'])
+        self.assertEqual(challenges[3]['pointsTo'], 'package_1_group_1_challenge_2')
+        self.assertEqual(package['triggers'][0]['conditions'][0]['targets'], ['package_1_group_1_challenge_3'])
+
+    def test_source_errors(self):
+        group = self.source / 'groups' / 'first-group'
+        cases = [
+            ('unlisted challenge', lambda: (group / 'stray.yaml').write_text('a: 1\n'), 'does not list stray.yaml'),
+            ('missing challenge', lambda: (group / 'pointer.yaml').unlink(), 'pointer.yaml'),
+            ('unlisted group', lambda: (self.source / 'groups' / 'extra').mkdir(), 'directories extra'),
+            ('bad reference', lambda: self.edit('package.yaml', '- ref:group:second-group', '- ref:group:nowhere'),
+             'ref:group:nowhere'),
+            ('duplicate', lambda: self.edit('groups/first-group/group.yaml', '- pointer\n', '- pointer\n- pointer\n'),
+             'more than once'),
+            ('line endings', lambda: self.edit('package.yaml', 'lineEndings: crlf', 'lineEndings: cr'), 'lf or crlf'),
+            ('not a mapping', lambda: (group / 'pointer.yaml').write_text('- a\n'), 'expected a mapping'),
+            ('bad yaml', lambda: (group / 'pointer.yaml').write_text('a: [\n'), 'Invalid YAML'),
+        ]
+        for name, damage, message in cases:
+            with self.subTest(name=name):
+                for path in sorted(self.source.rglob('*'), reverse=True):
+                    path.unlink() if path.is_file() else path.rmdir()
+                self.export()
+                damage()
+                with self.assertRaisesRegex(riocli.RiocliError, message):
+                    riocli.buildyaml(str(self.source))
+
+    def edit(self, name, old, new):
+        path = self.source / name
+        text = path.read_text(encoding='utf-8')
+        self.assertIn(old, text)
+        path.write_text(text.replace(old, new, 1), encoding='utf-8')
+
+    def test_publish_replaces_the_recorded_package(self):
+        self.export()
+        with patch.object(riocli, 'updatepackage', return_value='stored') as update:
+            self.assertEqual(riocli.publishyaml('token', str(self.source), str(self.schemafile), True), 'stored')
+        self.assertEqual(update.call_args.args[1], 'uuid-1')
+        self.assertEqual(update.call_args.args[3:], (str(self.schemafile), True))
+
+    def test_publish_creates_and_records_a_new_package(self):
+        riocli.exportyaml(copy.deepcopy(self.package), str(self.source))
+        before = (self.source / 'package.yaml').read_text(encoding='utf-8')
+        body = json.dumps({'package': {'id': 'new-uuid', 'status': 'draft'}})
+        with patch.object(requests, 'request', return_value=response(body)) as request, \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(riocli.publishyaml('token', str(self.source), str(self.schemafile)), body)
+        self.assertEqual(request.call_args.args[:2], ('POST', f'{riocli.apiurl}/package'))
+        self.assertEqual(json.loads(request.call_args.kwargs['data']), self.expected())
+        after = (self.source / 'package.yaml').read_text(encoding='utf-8')
+        self.assertEqual(after, before.replace("packageId: ''", "packageId: 'new-uuid'"))
+        self.assertEqual(riocli.buildyaml(str(self.source))[1]['packageId'], 'new-uuid')
+
+    def test_publish_dry_run_without_id_sends_nothing(self):
+        riocli.exportyaml(copy.deepcopy(self.package), str(self.source))
+        stdout = io.StringIO()
+        with patch.object(requests, 'request', side_effect=AssertionError('Network used')), \
+                contextlib.redirect_stdout(stdout):
+            self.assertIsNone(riocli.publishyaml('token', str(self.source), str(self.schemafile), True))
+        self.assertIn('would create a new package', stdout.getvalue())
+
+    def test_publish_validates_before_creating(self):
+        riocli.exportyaml(copy.deepcopy(self.package), str(self.source))
+        self.edit('package.yaml', 'name: Example', 'name: 7')
+        with patch.object(requests, 'request', side_effect=AssertionError('Network used')):
+            with self.assertRaisesRegex(riocli.RiocliError, 'Package validation failed'):
+                riocli.publishyaml('token', str(self.source), str(self.schemafile))
+
+    def test_publish_reports_missing_new_id(self):
+        riocli.exportyaml(copy.deepcopy(self.package), str(self.source))
+        with patch.object(requests, 'request', return_value=response('{"package": {}}')):
+            with self.assertRaisesRegex(riocli.RiocliError, 'list-packages'):
+                riocli.publishyaml('token', str(self.source), str(self.schemafile))
+
+    def test_local_commands_need_neither_credentials_nor_network(self):
+        packagefile, built = self.root / 'package.json', self.root / 'built.json'
+        packagefile.write_text(json.dumps(self.package), encoding='utf-8')
+        commands = [['export-yaml', '--packagefile', str(packagefile), '--output-dir', str(self.source)],
+                    ['build-yaml', '--source-dir', str(self.source), '--output-file', str(built),
+                     '--schema-file', str(self.schemafile)]]
+        for arguments in commands:
+            with patch('sys.argv', ['riocli', '--config', 'missing', *arguments]), \
+                    patch.object(riocli, 'readcredentials', side_effect=AssertionError('Credentials read')), \
+                    patch.object(requests, 'request', side_effect=AssertionError('Network used')), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(riocli._parse_process(), 0)
+        self.assertEqual(json.loads(built.read_text(encoding='utf-8')), self.expected())
+
+    def test_export_yaml_from_service_records_package_id(self):
+        body = json.dumps({'package': {'status': 'ready', 'export': self.package}})
+        with patch('sys.argv', ['riocli', 'export-yaml', '--packageid', 'uuid-9', '--output-dir', str(self.source)]), \
+                patch.object(riocli, 'readcredentials', return_value='token'), \
+                patch.object(requests, 'request', return_value=response(body)), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(riocli._parse_process(), 0)
+        self.assertEqual(riocli.buildyaml(str(self.source))[1]['packageId'], 'uuid-9')
+
+    def test_fixture_round_trip(self):
+        fixture = json.loads((pathlib.Path(__file__).parent / 'tests' / 'fixtures' / 'package.json')
+                             .read_text(encoding='utf-8'))
+        riocli.exportyaml(copy.deepcopy(fixture), str(self.source))
+        package, _ = riocli.buildyaml(str(self.source))
+        built = [c for group in package['groups'] for c in group['challenges']]
+        original = [c for group in fixture['groups'] for c in group['challenges']]
+        for before, after in zip(original, built):
+            before = {key: value for key, value in before.items() if key not in ('id', 'token', 'pointsTo')}
+            after = {key: value for key, value in after.items() if key not in ('id', 'pointsTo')}
+            self.assertEqual(before, after)
+        self.assertEqual(package['stories'], fixture['stories'])
+        self.assertEqual(built[-1]['pointsTo'], built[0]['id'])
 
 
 if __name__ == '__main__':

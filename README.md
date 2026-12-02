@@ -168,6 +168,49 @@ Keep these limits in mind when replacing a package:
 
 Exporting again after each replacement keeps the local file in step with what the server stores.
 
+### YAML source
+
+A package export is one large JSON document, which is hard to review in a pull request.
+`export-yaml` splits a package into a YAML source directory with one file per challenge, and `build-yaml` assembles it again.
+`publish-yaml` builds the source and sends it to the service, so a CI job can release a package from a commit or a release.
+
+```bash
+riocli export-yaml --packageid ID --output-dir package
+riocli build-yaml --source-dir package --output-file package.json --schema-file package.schema.v2.json
+riocli publish-yaml --source-dir package --schema-file package.schema.v2.json --dry-run
+riocli publish-yaml --source-dir package --schema-file package.schema.v2.json
+```
+
+`export-yaml --packagefile FILE` reads a local export instead of the service, and refuses to write into a non-empty directory.
+The source directory has this layout:
+
+```text
+package/
+  package.yaml                 # package settings, dimensions, triggers, and the ordered group list
+  groups/<group>/
+    group.yaml                 # group settings and the ordered challenge list
+    <challenge>.yaml           # one challenge: titles, briefing, answer, hints, debriefs, penalty
+```
+
+- File and directory names are slugs of the challenge and group titles.
+  The `groups` list in `package.yaml` and the `challenges` list in each `group.yaml` set the order.
+  To add a challenge, add its file and its name to the list; to reorder, edit the list.
+  A file that no list names is an error, so a challenge cannot be left out by accident.
+- Group and challenge IDs and server tokens are not stored.
+  `build-yaml` assigns positional IDs, as the service does, and the service generates tokens.
+- Trigger targets, progressive unlock groups, and `pointsTo` refer to groups and challenges as `ref:group:<group>` and `ref:challenge:<group>/<challenge>`.
+  They follow the content when challenges move, and a reference to a missing file is an error.
+- Multi-line text is written as YAML literal blocks (`|`) with LF line endings, so briefings and hints read as Markdown.
+  `riocli.lineEndings` in `package.yaml` records whether the package used CRLF, and `build-yaml` restores it.
+- `riocli.packageId` in `package.yaml` names the package that `publish-yaml` replaces, using the same checks, change summary, and backup as `update-package`.
+  When it is empty, `publish-yaml` imports a new package and writes the new ID into `package.yaml`; commit that change.
+
+`build-yaml` and `export-yaml --packagefile` need no credentials or network access.
+Like `validate-package`, `build-yaml` and `publish-yaml` require the package JSON Schema.
+Publishing never marks a package ready.
+
+The [Claude Code plugin](#claude-code-plugin) uses these commands to author challenges and release packages.
+
 ### Other commands
 
 ```bash
@@ -191,6 +234,20 @@ riocli get-user-identity
 
 Import and replacement never mark a package ready implicitly.
 Package deletion remains disabled because the API does not document it.
+
+## Claude Code plugin
+
+The `rangesio` plugin in `plugins/rangesio/` teaches [Claude Code](https://claude.com/claude-code) how to author and release Ranges.io packages with `riocli`.
+Its skill covers the package format, answer modes, hints, penalties, groups and triggers, the YAML source layout, and the release workflow.
+Install it from this repository's plugin marketplace:
+
+```text
+/plugin marketplace add joswr1ght/riocli
+/plugin install rangesio@riocli
+```
+
+Then ask Claude Code to work on a package, for example "Draft two new challenges for Lab 1.3" or "Set up a release workflow for this package."
+`plugins/rangesio/skills/rangesio-package/templates/` holds a GitHub Actions workflow that publishes a package's YAML source when a GitHub release is published.
 
 ## Testing
 
