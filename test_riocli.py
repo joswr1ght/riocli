@@ -1245,6 +1245,33 @@ class YamlSourceTests(unittest.TestCase):
         self.assertEqual(update.call_args.args[1], 'uuid-1')
         self.assertEqual(update.call_args.args[3:], (str(self.schemafile), True))
 
+    def test_publish_ignores_server_tokens(self):
+        self.export()
+        stored = copy.deepcopy(self.expected())
+        stored['token'] = 'server'
+        stored['groups'][0]['challenges'][0]['token'] = 'server'
+        body = json.dumps({'package': {'status': 'ready', 'export': stored,
+                                       'permissions': ['package.edit']}})
+        stdout = io.StringIO()
+        with patch.object(requests, 'request', return_value=response(body)) as request, \
+                contextlib.redirect_stdout(stdout):
+            self.assertIsNone(riocli.publishyaml('token', str(self.source), str(self.schemafile)))
+        self.assertIn('No differences found', stdout.getvalue())
+        self.assertEqual([call.args[0] for call in request.call_args_list], ['GET'])
+
+    def test_publish_reports_real_changes_beside_tokens(self):
+        self.export()
+        stored = copy.deepcopy(self.expected())
+        stored['groups'][0]['challenges'][0]['token'] = 'server'
+        stored['groups'][0]['challenges'][1]['briefing'] = 'Old text'
+        body = json.dumps({'package': {'status': 'ready', 'export': stored,
+                                       'permissions': ['package.edit']}})
+        stdout = io.StringIO()
+        with patch.object(requests, 'request', return_value=response(body)), contextlib.redirect_stdout(stdout):
+            riocli.publishyaml('token', str(self.source), str(self.schemafile), True)
+        self.assertEqual(stdout.getvalue().splitlines()[0], 'Changed: groups.0.challenges.1.briefing')
+        self.assertNotIn('token', stdout.getvalue())
+
     def test_publish_creates_and_records_a_new_package(self):
         riocli.exportyaml(copy.deepcopy(self.package), str(self.source))
         before = (self.source / 'package.yaml').read_text(encoding='utf-8')

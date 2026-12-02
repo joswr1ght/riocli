@@ -459,8 +459,12 @@ def _listids(items: list):
     return ids
 
 
-def _packagedifferences(remote, local, path='') -> list:
-    """Describe changed field paths without printing answer values."""
+def _packagedifferences(remote, local, path='', keepremote=()) -> list:
+    """Describe changed field paths without printing answer values.
+
+    Keys named in keepremote that the local package omits are not reported; the
+    server generates them (tokens) when a package arrives without them.
+    """
     changes = []
     if isinstance(remote, dict) and isinstance(local, dict):
         for key in sorted(remote.keys() | local.keys()):
@@ -468,9 +472,10 @@ def _packagedifferences(remote, local, path='') -> list:
             if key not in remote:
                 changes.append(f'Added: {field}')
             elif key not in local:
-                changes.append(f'Removed: {field}')
+                if key not in keepremote:
+                    changes.append(f'Removed: {field}')
             else:
-                changes.extend(_packagedifferences(remote[key], local[key], field))
+                changes.extend(_packagedifferences(remote[key], local[key], field, keepremote))
     elif isinstance(remote, list) and isinstance(local, list) and \
             _listids(remote) is not None and _listids(local) is not None:
         # Match items by ID so an insertion does not report every later item as changed
@@ -480,7 +485,7 @@ def _packagedifferences(remote, local, path='') -> list:
             if itemid not in remoteids:
                 changes.append(f'Added: {field} (id {itemid!r})')
             else:
-                changes.extend(_packagedifferences(remote[remoteids.index(itemid)], local[index], field))
+                changes.extend(_packagedifferences(remote[remoteids.index(itemid)], local[index], field, keepremote))
         for index, itemid in enumerate(remoteids):
             if itemid not in localids:
                 changes.append(f'Removed: {path}.{index} (id {itemid!r})')
@@ -494,17 +499,19 @@ def _packagedifferences(remote, local, path='') -> list:
             elif index >= len(local):
                 changes.append(f'Removed: {field}')
             else:
-                changes.extend(_packagedifferences(remote[index], local[index], field))
+                changes.extend(_packagedifferences(remote[index], local[index], field, keepremote))
     elif type(remote) is not type(local) or remote != local:
         changes.append(f'Changed: {path or "package"}')
     return changes
 
 
-def updatepackage(token: str, uuid: str, packagefile: str, schemafile=None, dryrun=False):
+def updatepackage(token: str, uuid: str, packagefile: str, schemafile=None, dryrun=False, keepremote=()):
     """Validate, compare, back up, and replace a complete remote package.
 
     Return the freshly retrieved stored response, or None for a dry run or when
-    nothing changed. A PUT is never retried, including when the service may have accepted it.
+    nothing changed. keepremote names server-generated keys whose absence from the
+    local file is not a change. A PUT is never retried, including when the service
+    may have accepted it.
     """
     package = validatepackage(packagefile, schemafile)
     remote = json.loads(getpackage(token, uuid))
@@ -518,7 +525,7 @@ def updatepackage(token: str, uuid: str, packagefile: str, schemafile=None, dryr
     _requireedit(remote, uuid)
     original = summary.get('export')
     _validatepackage(original)
-    changes = _packagedifferences(original, package)
+    changes = _packagedifferences(original, package, keepremote=keepremote)
     # Skip the write entirely; a PUT lets the server renumber IDs and drop empty fields
     if not changes:
         print('No differences found; the package was not replaced.')
@@ -1089,7 +1096,7 @@ def publishyaml(token: str, sourcedir: str, schemafile: str = None, dryrun: bool
         built = os.path.join(directory, 'package.json')
         _writejson(package, built)
         if packageid:
-            return updatepackage(token, packageid, built, schemafile, dryrun)
+            return updatepackage(token, packageid, built, schemafile, dryrun, keepremote=('token',))
         validatepackage(built, schemafile)
     if dryrun:
         print('Dry run: riocli.packageId is empty, so publishing would create a new package.')
