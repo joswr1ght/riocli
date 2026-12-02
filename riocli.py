@@ -844,11 +844,25 @@ def _dumpyaml(data) -> str:
     return text
 
 
+class _UniqueKeyLoader(yaml.SafeLoader):
+    """A safe loader that rejects duplicate mapping keys instead of keeping the last value."""
+
+    def construct_mapping(self, node, deep=False):
+        seen = set()
+        for keynode, _ in node.value:
+            key = self.construct_object(keynode, deep=deep)
+            if key in seen:
+                raise yaml.constructor.ConstructorError(
+                    None, None, f'duplicate key {key!r}', keynode.start_mark)
+            seen.add(key)
+        return super().construct_mapping(node, deep)
+
+
 def _loadyaml(path: pathlib.Path) -> dict:
-    """Read one YAML source file, which must hold a mapping."""
+    """Read one YAML source file, which must hold a mapping with no duplicate keys."""
     try:
         with path.open('r', encoding='utf-8') as f:
-            data = yaml.safe_load(f)
+            data = yaml.load(f, Loader=_UniqueKeyLoader)  # noqa: S506 - a SafeLoader subclass
     except OSError as e:
         raise RiocliError(f'Cannot read YAML file {path}: {e.strerror}')
     except (yaml.YAMLError, UnicodeError) as e:

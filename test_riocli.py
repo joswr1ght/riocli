@@ -1218,6 +1218,10 @@ class YamlSourceTests(unittest.TestCase):
             ('line endings', lambda: self.edit('package.yaml', 'lineEndings: crlf', 'lineEndings: cr'), 'lf or crlf'),
             ('not a mapping', lambda: (group / 'pointer.yaml').write_text('- a\n'), 'expected a mapping'),
             ('bad yaml', lambda: (group / 'pointer.yaml').write_text('a: [\n'), 'Invalid YAML'),
+            ('duplicate key', lambda: (group / 'pointer.yaml').write_text('answer: a\nanswer: b\n'),
+             "duplicate key 'answer'"),
+            ('nested duplicate key', lambda: (group / 'pointer.yaml').write_text('hints:\n- title: a\n  title: b\n'),
+             "duplicate key 'title'"),
         ]
         for name, damage, message in cases:
             with self.subTest(name=name):
