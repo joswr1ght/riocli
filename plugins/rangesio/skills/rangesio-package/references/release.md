@@ -1,0 +1,72 @@
+# Releasing a package
+
+A package repository publishes its YAML source to Ranges.io from GitHub Actions, using
+[templates/publish-rangesio-package.yml](../templates/publish-rangesio-package.yml):
+
+- **Publishing a GitHub release** builds the source at the release tag, validates it, and runs
+  `riocli publish-yaml`:
+  - If `riocli.packageId` in `package.yaml` is set, it replaces that package. The log lists the
+    changed field paths (never answer values), and a backup of the previous package is written on
+    the runner.
+  - If `riocli.packageId` is empty, it creates a new package (status `draft`) and opens a pull
+    request that records the new ID. Merge it, or the next release creates another package.
+- **Running the workflow manually** (`workflow_dispatch`) performs a dry run: it builds,
+  validates, and lists the changes against the live package without writing anything.
+- Neither path marks the package ready. Run `riocli mark-package-ready --packageid ID` when the
+  package should become schedulable.
+
+## Set up a package repository
+
+1. Create the YAML source (`riocli export-yaml`, see [yaml-source.md](yaml-source.md)) and commit
+   it with the package JSON Schema at the repository root (`package.schema.v2.json`). Keep the
+   repository private: it holds every answer.
+1. Copy the template to `.github/workflows/publish-rangesio-package.yml`. Set `SOURCE_DIR` and
+   `SCHEMA_FILE` if the paths differ, and set `RIOCLI_REF` to a full riocli commit SHA that
+   includes `publish-yaml` (`git ls-remote https://github.com/joswr1ght/riocli main`).
+1. Create a `rangesio` environment (Settings, Environments) and add the API key as the
+   environment secret `RIO_API_KEY`:
+
+    ```bash
+    gh secret set RIO_API_KEY --env rangesio < /path/to/keyfile
+    ```
+
+    Add required reviewers to the environment if releases need approval before they reach the
+    live package.
+1. Allow the workflow to open pull requests: Settings, Actions, General, "Allow GitHub Actions to
+   create and approve pull requests". Without it, a new package is still created and its ID is
+   pushed on a `rangesio/package-id-<tag>` branch, but you open the pull request yourself.
+1. Run the workflow manually once to confirm the dry run works.
+
+## Release
+
+```bash
+git switch main && git pull
+gh workflow run publish-rangesio-package.yml          # optional dry run
+gh release create v2026.12.1 --title "Package update" --notes "Lab 1 challenges rewritten"
+gh run watch "$(gh run list --workflow publish-rangesio-package.yml --limit 1 --json databaseId -q '.[0].databaseId')"
+```
+
+Use the repository's tag convention. After the run, check the summary: "No differences found"
+means the package already matched, and a list of `Changed:`, `Added:`, and `Removed:` paths shows
+what was replaced.
+
+## Start a new course version
+
+A new version (for example, the next course release) gets its own package so events already
+scheduled on the old one are untouched:
+
+1. Branch the source and change `name` in `package.yaml`.
+1. Set `riocli.packageId` to `''`.
+1. Make the content changes, merge, and publish a release. The workflow creates the package and
+   opens the pull request with its ID.
+
+## Recover
+
+- A failed publish leaves the live package unchanged unless the log says the PUT was sent. If it
+  says the package was replaced but verification failed, export the package before trying again.
+- To roll back, publish a release from the previous tag, or restore a backup locally with
+  `riocli update-package --packageid ID --packagefile ~/.rio/backups/<file>.json`. Backups written
+  on a GitHub runner are discarded with the runner.
+- If the web UI was used to edit the live package, those edits are overwritten by the next
+  publish. Export the live package first and bring the edits into the YAML (see
+  [yaml-source.md](yaml-source.md)).
