@@ -1,0 +1,2101 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://www.tomahawque.com/schema/package.schema.json",
+    "type": "object",
+    "properties": {
+        "id": {
+            "type": "string"
+        },
+        "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+        },
+        "scoringMode": {
+            "type": "string",
+            "enum": ["Infinite"],
+            "$error": {
+                "enum": "Must be one of: 'Infinite'"
+            }
+        },
+        "groups": {
+            "type": "array",
+            "items": {
+                "$ref": "#/$defs/group"
+            }
+        },
+        "files": {
+            "type": "array",
+            "items": {
+                "$ref": "#/$defs/packageFile"
+            }
+        },
+        "notes": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 20000
+        },
+        "triggers": {
+            "type": "array",
+            "items": {
+                "$ref": "#/$defs/trigger"
+            }
+        },
+        "stories": {
+            "type": "array",
+            "items": {
+                "$ref": "#/$defs/story"
+            }
+        },
+        "dimensions": {
+            "type": "array",
+            "items": {
+                "$ref": "#/$defs/dimension"
+            },
+            "minItems": 1
+        },
+        "challengeHintsRevealMode": {
+            "type": "string",
+            "enum": ["Allow hint reveals", "Do not allow hint reveals"],
+            "$error": {
+                "enum": "Must be one of: 'Allow hint reveals', 'Do not allow hint reveals'"
+            }
+        },
+        "parameters":  {
+            "type": "array",
+            "items": {
+                "$ref": "#/$defs/parameter"
+            }
+        },
+        "token": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 255
+        },
+        "primaryDimensionDisplayMode": {
+            "type": "string",
+            "enum": ["Hidden", "Max"],
+            "$comment": "Controls how the primary dimension is displayed on the challenge list and challenge briefing. 'Hidden' hides the value, 'Max' shows the maximum value available.",
+            "$error": {
+                "enum": "Must be one of: 'Hidden', 'Max'"
+            }
+        },
+        "scoreRankingMode": {
+            "type": "string",
+            "enum": ["Primary only", "All dimensions"],
+            "$error": {
+                "enum": "Must be one of: 'Primary only', 'All dimensions'"
+            }
+        }
+    },
+    "required": [
+        "name",
+        "scoringMode",
+        "groups"
+    ],
+    "$defs": {
+        "trigger": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "trigger_name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                },
+                "conditions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/condition"
+                    }
+                },
+                "activation_mode": {
+                    "type": ["string", "integer"],
+                    "minimum": 0,
+                    "enum": [1, 2, "Any", "All"],
+                    "$error": {
+                        "enum": "Must be one of: 1, 2, 'Any', 'All'"
+                    }
+                },
+                "effects": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/effect"
+                    }
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "activation_limit": {
+                    "type": ["integer", "null"]
+                },
+                "achievement": {
+                    "type": ["object","null"],
+                    "if": {
+                        "type": "object"
+                    },
+                    "then": {
+                        "$ref": "#/$defs/triggerAchievement"
+                    }
+                }
+            },
+            "required": [
+                "id",
+                "trigger_name",
+                "conditions",
+                "activation_mode",
+                "effects",
+                "enabled"
+            ]
+        },
+        "group": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                },
+                "intro": {
+                    "type": "string",
+                    "minLength": 0,
+                    "maxLength": 10000
+                },
+                "orderMode": {
+                    "type": "string",
+                    "enum": ["Random", "Manual", "Sequential"],
+                    "$error": {
+                        "enum": "Must be one of: 'Random', 'Manual', 'Sequential'"
+                    }
+                },
+                "unlock": {
+                    "$ref": "#/$defs/unlockOptions"
+                },
+                "challengePenalty": {
+                    "$ref": "#/$defs/penalty"
+                },
+                "challengeAttemptLimit": {
+                    "$ref": "#/$defs/attemptLimit"
+                },
+                "challenges": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/challenge"
+                    }
+                }
+            },
+            "required": [
+                "id",
+                "name",
+                "intro",
+                "orderMode",
+                "unlock",
+                "challenges"
+            ]
+        },
+        "challenge": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "shortTitle": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40
+                },
+                "longTitle": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 250
+                }
+            },
+            "required": [
+                "id",
+                "shortTitle",
+                "longTitle"
+            ],
+            "allOf": [
+                {
+                    "if": {
+                        "properties": {
+                            "pointsTo": false
+                        }
+                    },
+                    "then": {
+                        "properties": {
+                            "points": {
+                                "type": "number",
+                                "minimum": -2147483648,
+                                "maximum": 2147483647
+                            },
+                            "difficulty": {
+                                "type": "string",
+                                "enum": [
+                                    "Introductory",
+                                    "Easy",
+                                    "Medium",
+                                    "Hard",
+                                    "Extreme"
+                                ],
+                                "$error": {
+                                    "enum": "Must be one of: 'Introductory', 'Easy', 'Medium', 'Hard', 'Extreme'"
+                                }
+                            },
+                            "briefing": {
+                                "type": "string",
+                                "minLength": 0,
+                                "maxLength": 20000
+                            },
+                            "externalReference": {
+                                "type": "string",
+                                "minLength": 0,
+                                "maxLength": 100
+                            },
+                            "answer": {
+                                "$ref": "#/$defs/answerOptions"
+                            },
+                            "notes": {
+                                "type": "string",
+                                "minLength": 0,
+                                "maxLength": 20000
+                            },
+                            "token": {
+                                "type": "string",
+                                "minLength": 0,
+                                "maxLength": 255,
+                                "$comment": "A token will be automatically generated if this key is not provided, or is provided as an empty string"
+                            },
+                            "files": {
+                                "type": "array",
+                                "items": {
+                                    "$ref": "#/$defs/challengeFile"
+                                }
+                            },
+                            "hints": {
+                                "type": "object",
+                                "properties": {
+                                    "penalty": {
+                                        "type": "number",
+                                        "minimum": 0,
+                                        "maximum": 2147483647
+                                    },
+                                    "options": {
+                                        "type": "array",
+                                        "items": {
+                                            "$ref": "#/$defs/hint"
+                                        }
+                                    }
+                                },
+                                "required": [
+                                    "penalty",
+                                    "options"
+                                ]
+                            },
+                            "tags": {
+                                "type": "array",
+                                "items": {
+                                    "type": "string",
+                                    "enum": [
+                                        "OS Fundamentals",
+                                        "Auditing",
+                                        "OS and Network Hardening",
+                                        "Secure Coding",
+                                        "Databases",
+                                        "Security",
+                                        "Security Essentials",
+                                        "Vulnerability Assessment",
+                                        "Intrusion Detection",
+                                        "Penetration Testing",
+                                        "Web Application Penetration Testing",
+                                        "Wireless",
+                                        "Metasploit",
+                                        "Exploit Development",
+                                        "VoIP",
+                                        "IPv6",
+                                        "Cryptography",
+                                        "Firewall",
+                                        "Fuzzing",
+                                        "Reconnaissance/Enumeration",
+                                        "Password Cracking",
+                                        "Social Engineering/Client-Side Attacks",
+                                        "Web Application Firewalls (WAF)",
+                                        "Evasion",
+                                        "Forensics",
+                                        "System Profiling",
+                                        "File Analysis",
+                                        "Memory Analysis",
+                                        "Packet Analysis",
+                                        "Malware Analysis",
+                                        "Registry Analysis",
+                                        "Timeline Analysis",
+                                        "Log Analysis",
+                                        "Physical Layer",
+                                        "Data Link Layer",
+                                        "Networking Layer",
+                                        "Transport Layer",
+                                        "Presentation Layer",
+                                        "Application Layer",
+                                        "ARP",
+                                        "Subnetting",
+                                        "ICMP",
+                                        "IP",
+                                        "TCP",
+                                        "DNS",
+                                        "HTTP",
+                                        "Linux",
+                                        "File Permissions (Linux)",
+                                        "User Accounts (Linux)",
+                                        "System Administration (Linux)",
+                                        "Windows",
+                                        "File System (Windows)",
+                                        "User Accounts (Windows)",
+                                        "System Administration (Windows)",
+                                        "Logs",
+                                        "PHP",
+                                        "Perl",
+                                        "Web Security",
+                                        "Bash",
+                                        "PowerShell",
+                                        "Regular Expressions",
+                                        "Python",
+                                        "JavaScript",
+                                        "Execution (Evidence Windows)",
+                                        "File Opening (Evidence Windows)",
+                                        "File Download (Evidence Windows)",
+                                        "GeoLocation (Evidence Windows)",
+                                        "External Device (Evidence Windows)",
+                                        "Deleted File (Evidence Windows)",
+                                        "Account Usage (Evidence Windows)",
+                                        "Browser Usage (Evidence Windows)",
+                                        "Journal analysis (Evidence Windows)",
+                                        "Document and file metadata (Evidence Windows)",
+                                        "Execution (Evidence Mac)",
+                                        "File Opening (Evidence Mac)",
+                                        "File Download (Evidence Mac)",
+                                        "GeoLocation (Evidence Mac)",
+                                        "External Device (Evidence Mac)",
+                                        "Deleted File (Evidence Mac)",
+                                        "Account Usage (Evidence Mac)",
+                                        "Browser Usage (Evidence Mac)",
+                                        "Registry (Memory - User Profiling)",
+                                        "Strings (Memory - User Profiling)",
+                                        "Application Profiling (Memory - User Profiling)",
+                                        "Email (Memory - User Profiling)",
+                                        "Chat (Memory - User Profiling)",
+                                        "Web Usage (Memory - User Profiling)",
+                                        "Process (Memory - Malware Identification)",
+                                        "Code/DLL Injection (Memory - Malware Identification)",
+                                        "Network Connections (Memory - Malware Identification)",
+                                        "Drivers (Memory - Malware Identification)",
+                                        "Rootkit Hooking (Memory - Malware Identification)",
+                                        "Traces of cloud or backup data (Smartphone - iOS)",
+                                        "Application access (Smartphone - iOS)",
+                                        "Geolocation (Smartphone - iOS)",
+                                        "Remote application storage (Smartphone - iOS)",
+                                        "Deleted communications (Smartphone - iOS)",
+                                        "Account Usage (Smartphone - iOS)",
+                                        "Password and account artifact recovery (Smartphone - iOS)",
+                                        "Internet History (Smartphone - iOS)",
+                                        "Network connections (Smartphone - iOS)",
+                                        "Evidence of Malware (Smartphone - Android)",
+                                        "Traces of root access or abnormal OS files (Smartphone - Android)",
+                                        "Application access (Smartphone - Android)",
+                                        "Password and account artifact recovery (Smartphone - Android)",
+                                        "Geolocation (Smartphone - Android)",
+                                        "SD card storage (Smartphone - Android)",
+                                        "Deleted communications (Smartphone - Android)",
+                                        "Account Usage (Smartphone - Android)",
+                                        "Internet History (Smartphone - Android)",
+                                        "Scan activity identification (Netflow)",
+                                        "Session isolation (Netflow)",
+                                        "Beacon identification (Netflow)",
+                                        "C2 scoping (Netflow)",
+                                        "Exfil volume identification (Netflow)",
+                                        "Brute-force pattern identification (Netflow)",
+                                        "Beacon identification (PCAP)",
+                                        "Gateway identification (PCAP)",
+                                        "C2 scoping (PCAP)",
+                                        "SSL Certificate extraction (PCAP)",
+                                        "C2 artifact identification (PCAP)",
+                                        "DNS artifact characterization (PCAP)",
+                                        "File extraction/reconstruction (PCAP)",
+                                        "Detailed protocol analysis (PCAP)",
+                                        "SSL Decryption (PCAP)",
+                                        "RAT/web shell identification (PCAP)",
+                                        "Protocol reverse engineering (PCAP)",
+                                        "Brute-force pattern identification (PCAP)",
+                                        "Scan activity identification (Net Logs)",
+                                        "Beacon identification (Net Logs)",
+                                        "C2 scoping (Net Logs)",
+                                        "RAT/web shell identification (NetLogs)",
+                                        "Brute-force pattern (Net Logs)",
+                                        "Proxy artifact examination and extraction",
+                                        "Packing (Malware Analysis)",
+                                        "Digital signatures (Malware Analysis)",
+                                        "PE header anomalies (Malware Analysis)",
+                                        "Network (Malware Analysis)",
+                                        "Sandboxing (Malware Analysis)",
+                                        "Endpoint",
+                                        "Network",
+                                        "Malware",
+                                        "Memory",
+                                        "Windows (DFIR)",
+                                        "Linux (DFIR)",
+                                        "MacOS (DFIR)",
+                                        "iOS (DFIR)",
+                                        "Android (DFIR)",
+                                        "File system",
+                                        "Program execution",
+                                        "User accounts and passwords",
+                                        "File opening",
+                                        "File creation",
+                                        "File download",
+                                        "Geolocation",
+                                        "External device",
+                                        "Deleted data",
+                                        "Network connections",
+                                        "Account usage",
+                                        "Browser usage",
+                                        "Journal analysis",
+                                        "Document and file metadata",
+                                        "Remote application storage",
+                                        "Beacon identification",
+                                        "Object extraction and reconstruction",
+                                        "Scope determination",
+                                        "Exfiltration identification",
+                                        "Malware identification",
+                                        "Registry analysis (DFIR)",
+                                        "Decryption",
+                                        "Brute forcing",
+                                        "Binary packing",
+                                        "Binary anomaly identification",
+                                        "Protocol anomaly identification",
+                                        "Baseline creation and analysis",
+                                        "Digital signatures",
+                                        "Network topology",
+                                        "Disk image",
+                                        "Backup image",
+                                        "Triage collection",
+                                        "Binary file",
+                                        "Source code",
+                                        "Memory image",
+                                        "Cloud data",
+                                        "NetFlow",
+                                        "PCAP",
+                                        "Logs (DFIR)",
+                                        "JSON (Data Analysis)",
+                                        "XML (Data Analysis)",
+                                        "YAML (Data Analysis)",
+                                        "CSV (Data Analysis)",
+                                        "Plain Text (Data Analysis)",
+                                        "Binary reverse engineering",
+                                        "Firmware Analysis",
+                                        "Logic Analysis (ICS)",
+                                        "HMI Analysis (ICS)",
+                                        "Software Troubleshooting (ICS)",
+                                        "Instrumentation and Control (ICS)",
+                                        "Process Analysis (ICS)",
+                                        "Physical Layer Troubleshooting (ICS)",
+                                        "Protocol Analysis (ICS)",
+                                        "Host File Analysis (ICS)",
+                                        "OS Troubleshooting (ICS)",
+                                        "User Access (ICS)",
+                                        "Network Architecture (ICS)",
+                                        "Operational Recovery (ICS)",
+                                        "Incident Response (ICS)",
+                                        "Malware Analysis (ICS)",
+                                        "Forensics Endpoint Analysis (ICS)",
+                                        "Forensics Network Analysis (ICS)",
+                                        "Open Source Intelligence (OSINT)",
+                                        "Tactical Threat Intelligence",
+                                        "Operational Threat Intelligence",
+                                        "Strategic Threat Intelligence",
+                                        "Threat Hunting",
+                                        "Application security management",
+                                        "Asset identification and inventory",
+                                        "Cryptography and encryption",
+                                        "Network security and segmentation",
+                                        "OT security design and architecture",
+                                        "OT vulnerability and patch management",
+                                        "Business continuity and recovery",
+                                        "Network administration and maintenance",
+                                        "Access control management",
+                                        "Cyber forensics",
+                                        "Cyber incident response and management",
+                                        "Penetration testing (OTCCF)",
+                                        "Threat analysis and defense",
+                                        "Threat intelligence and detection",
+                                        "Vulnerability assessment (OTCCF)"
+                                    ],
+                                    "uniqueItems": true,
+                                    "$error": {
+                                        "enum": "Must be one of the predefined tags"
+                                    }
+                                }
+                            },
+                            "customTags": {
+                                "type": "array",
+                                "items": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 50,
+                                    "pattern": "^[a-zA-Z0-9-:;@,!?=# _]+$",
+                                    "examples": [
+                                        "simple-tag",
+                                        "tag with spaces",
+                                        "UPPER-CASE-TAG",
+                                        "mixed123Numbers",
+                                        "special:chars_here@!?=#",
+                                        "maximum-length-tag-that-is-exactly-fifty-char",
+                                        "duplicate-tag",
+                                        "DUPLICATE-TAG"
+                                    ]
+                                }
+                            },
+                            "penalty": {
+                                "type": ["object", "null"],
+                                "if": {
+                                    "type": "object"
+                                },
+                                "then": {
+                                    "$ref": "#/$defs/penalty"
+                                }
+                            },
+                            "attemptLimit": {
+                                "type": ["object", "null"],
+                                "if": {
+                                    "type": "object"
+                                },
+                                "then": {
+                                    "$ref": "#/$defs/attemptLimit"
+                                }
+                            },
+                            "primaryDimensionDisplayMode": {
+                                "type": "string",
+                                "enum": ["Hidden", "Max", "Package default"],
+                                "$error": {
+                                    "enum": "Must be one of: 'Hidden', 'Max', 'Package default'"
+                                }
+                            },
+                            "debriefs": {
+                                "type": "array",
+                                "items": {
+                                    "$ref": "#/$defs/debrief"
+                                }
+                            }
+                        },
+                        "required": [
+                            "difficulty",
+                            "briefing",
+                            "answer"
+                        ],
+                        "if": {
+                            "properties": {
+                                "answer": {
+                                    "properties": {
+                                        "answers": false
+                                    }
+                                }
+                            }
+                        },
+                        "then": {
+                            "required": ["points"]
+                        }
+                    },
+                    "else": {
+                        "properties": {
+                            "pointsTo": {
+                                "type": "string"
+                            }
+                        },
+                        "required": [
+                            "pointsTo"
+                        ]
+                    }
+                }
+            ]
+        },
+        "hint": {
+            "type": "object",
+            "properties": {
+                "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 250
+                },
+                "content": {
+                    "type": "string",
+                    "minLength": 0,
+                    "maxLength": 10000
+                }
+            },
+            "required": ["title"]
+        },
+        "unlockOptions": {
+            "type": "object",
+            "properties": {
+                "mode": {
+                    "type": "string",
+                    "enum": ["Unlocked", "Progressive", "Timed", "Locked"],
+                    "$error": {
+                        "enum": "Must be one of: 'Unlocked', 'Progressive', 'Timed', 'Locked'"
+                    }
+                }
+            },
+            "allOf": [
+                {
+                    "if": {
+                        "properties": {
+                            "mode": {
+                                "const": "Progressive"
+                            }
+                        }
+                    },
+                    "then": {
+                        "properties": {
+                            "percentage": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 100
+                            },
+                            "groups": {
+                                "type": "array",
+                                "items": {
+                                    "type": "string"
+                                },
+                                "minItems": 1,
+                                "$comment": "A group id of 'previous_group' indicates the group previous to this one"
+                            },
+                            "inclusionMode": {
+                                "type": "string",
+                                "enum": ["Any", "All"],
+                                "$error": {
+                                    "enum": "Must be one of: 'Any', 'All'"
+                                }
+                            }
+                        },
+                        "required": [
+                            "percentage"
+                        ]
+                    }
+                },
+                {
+                    "if": {
+                        "properties": {
+                            "mode": {
+                                "const": "Timed"
+                            }
+                        }
+                    },
+                    "then": {
+                        "properties": {
+                            "days": {
+                                "type": "integer",
+                                "minimum": 0
+                            },
+                            "hours": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 23
+                            },
+                            "minutes": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 59
+                            }
+                        }
+                    }
+                }
+            ],
+            "required": ["mode"]
+        },
+        "answerOptions": {
+            "type": "object",
+            "properties": {
+                "mode": {
+                    "type": "string",
+                    "enum": [
+                        "Acknowledged",
+                        "Case insensitive",
+                        "Case sensitive",
+                        "Date time",
+                        "Integer",
+                        "IPv4",
+                        "Multiple choice",
+                        "Prefixed",
+                        "Regex",
+                        "API case sensitive"
+                    ],
+                    "$error": {
+                        "enum": "Must be one of: 'Acknowledged', 'Case insensitive', 'Case sensitive', 'Date time', 'Integer', 'IPv4', 'Multiple choice', 'Prefixed', 'Regex', 'API case sensitive'"
+                    }
+                }
+            },
+            "oneOf": [
+                {
+                    "required": ["answer"],
+                    "properties": {
+                        "answers": false
+                    },
+                    "allOf": [
+                        {
+                            "if": {
+                                "properties": {
+                                    "mode": {
+                                        "enum": [
+                                            "Case insensitive",
+                                            "Case sensitive",
+                                            "Date time",
+                                            "IPv4",
+                                            "Multiple choice",
+                                            "Prefixed",
+                                            "Regex",
+                                            "API case sensitive"
+                                        ]
+                                    }
+                                }
+                            },
+                            "then": {
+                                "properties": {
+                                    "answer": {
+                                        "type": "string"
+                                    }
+                                }
+                            }
+                        },
+                        {
+                            "if": {
+                                "properties": {
+                                    "mode": {
+                                        "const": "Acknowledged"
+                                    }
+                                }
+                            },
+                            "then": {
+                                "properties": {
+                                    "text": {
+                                        "type": "string"
+                                    }
+                                },
+                                "required": [
+                                    "text"
+                                ]
+                            }
+                        },
+                        {
+                            "if": {
+                                "properties": {
+                                    "mode": {
+                                        "const": "Date time"
+                                    }
+                                }
+                            },
+                            "then": {
+                                "properties": {
+                                    "answer": {
+                                        "pattern": "^[0-9]{1,4}-([0][0-9]|[1][0-2])-([0-2][0-9]|[3][0-1]) ([0-1][0-9]|[2][0-3]):[0-5][0-9]:[0-5][0-9]$"
+                                    }
+                                }
+                            }
+                        },
+                        {
+                            "if": {
+                                "properties": {
+                                    "mode": {
+                                        "const": "Integer"
+                                    }
+                                }
+                            },
+                            "then": {
+                                "properties": {
+                                    "answer": {
+                                        "type": "integer"
+                                    }
+                                }
+                            }
+                        },
+                        {
+                            "if": {
+                                "properties": {
+                                    "mode": {
+                                        "const": "IPv4"
+                                    }
+                                }
+                            },
+                            "then": {
+                                "properties": {
+                                    "answer": {
+                                        "format": "ipv4"
+                                    }
+                                }
+                            }
+                        },
+                        {
+                            "if": {
+                                "properties": {
+                                    "mode": {
+                                        "const": "Multiple choice"
+                                    }
+                                }
+                            },
+                            "then": {
+                                "properties": {
+                                    "choices": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "string"
+                                        },
+                                        "minItems": 1
+                                    },
+                                    "random": {
+                                        "type": "boolean"
+                                    }
+                                },
+                                "required": [
+                                    "choices",
+                                    "random"
+                                ]
+                            }
+                        },
+                        {
+                            "if": {
+                                "properties": {
+                                    "mode": {
+                                        "const": "Prefixed"
+                                    }
+                                }
+                            },
+                            "then": {
+                                "properties": {
+                                    "prefix": {
+                                        "type": "string"
+                                    }
+                                }
+                            }
+                        }
+                    ]
+                },
+                {
+                    "required": ["answers"],
+                    "properties": {
+                        "answers": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/$defs/answer"
+                            },
+                            "minItems": 1
+                        },
+                        "answer": false
+                    },
+                    "allOf": [
+                        {
+                            "if": {
+                                "properties": {
+                                    "mode": {
+                                        "enum": [
+                                            "Case insensitive",
+                                            "Case sensitive",
+                                            "Date time",
+                                            "IPv4",
+                                            "Multiple choice",
+                                            "Prefixed",
+                                            "Regex",
+                                            "API case sensitive"
+                                        ]
+                                    }
+                                }
+                            },
+                            "then": {
+                                "properties": {
+                                    "answers": {
+                                        "items": {
+                                            "properties": {
+                                                "value": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        {
+                            "if": {
+                                "properties": {
+                                    "mode": {
+                                        "const": "Acknowledged"
+                                    }
+                                }
+                            },
+                            "then": {
+                                "properties": {
+                                    "text": {
+                                        "type": "string"
+                                    }
+                                }
+                            }
+                        },
+                        {
+                            "if": {
+                                "properties": {
+                                    "mode": {
+                                        "const": "Date time"
+                                    }
+                                }
+                            },
+                            "then": {
+                                "properties": {
+                                    "answers": {
+                                        "items": {
+                                            "properties": {
+                                                "value": {
+                                                    "pattern": "^[0-9]{1,4}-([0][0-9]|[1][0-2])-([0-2][0-9]|[3][0-1]) ([0-1][0-9]|[2][0-3]):[0-5][0-9]:[0-5][0-9]$"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        {
+                            "if": {
+                                "properties": {
+                                    "mode": {
+                                        "const": "Integer"
+                                    }
+                                }
+                            },
+                            "then": {
+                                "properties": {
+                                    "answers": {
+                                        "items": {
+                                            "properties": {
+                                                "value": {
+                                                    "type": "integer"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        {
+                            "if": {
+                                "properties": {
+                                    "mode": {
+                                        "const": "IPv4"
+                                    }
+                                }
+                            },
+                            "then": {
+                                "properties": {
+                                    "answers": {
+                                        "items": {
+                                            "properties": {
+                                                "value": {
+                                                    "format": "ipv4"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        {
+                            "if": {
+                                "properties": {
+                                    "mode": {
+                                        "const": "Multiple choice"
+                                    }
+                                }
+                            },
+                            "then": {
+                                "properties": {
+                                    "random": {
+                                        "type": "boolean"
+                                    },
+                                    "answers": {
+                                        "items": {
+                                            "properties": {
+                                                "description": {
+                                                    "type": ["string", "null"],
+                                                    "maxLength": 10000,
+                                                    "$comment": "An optional markdown compatible string that will display alongside the choice"
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                "required": ["random"]
+                            }
+                        },
+                        {
+                            "if": {
+                                "properties": {
+                                    "mode": {
+                                        "const": "Prefixed"
+                                    }
+                                }
+                            },
+                            "then": {
+                                "properties": {
+                                    "prefix": {
+                                        "type": "string"
+                                    }
+                                },
+                                "required": ["prefix"]
+                            }
+                        }
+                    ]
+                }
+            ],
+            "allOf": [
+                {
+                    "if": {
+                        "properties": {
+                            "mode": {
+                                "const": "Regex"
+                            }
+                        }
+                    },
+                    "then": {
+                        "properties": {
+                            "validation": {
+                                "type": "object",
+                                "properties": {
+                                    "pattern": {
+                                        "type": "string"
+                                    },
+                                    "message": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 250
+                                    },
+                                    "tip": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 250
+                                    }
+                                },
+                                "required": [
+                                    "pattern",
+                                    "message",
+                                    "tip"
+                                ]
+                            }
+                        }
+                    }
+                }
+            ],
+            "required": ["mode"]
+        },
+        "condition": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string",
+                    "enum": ["TEST", "GROUPS", "POINTS", "TRIGGERS", "CHALLENGES"],
+                    "$error": {
+                        "enum": "Must be one of: 'TEST', 'GROUPS', 'POINTS', 'TRIGGERS', 'CHALLENGES'"
+                    }
+                }
+            },
+            "allOf": [
+                {
+                    "if": { "properties": { "type": { "const": "TEST" }}},
+                    "then": {
+                        "properties": {
+                            "check": {
+                                "type": "string"
+                            }
+                        },
+                        "required": [
+                            "id",
+                            "type",
+                            "check"
+                        ]
+                    }
+                },
+                {
+                    "if": { "properties": { "type": { "const": "GROUPS" }}},
+                    "then": {
+                        "properties": {
+                            "targets": {
+                                "type": "array",
+                                "items": {
+                                    "type": "string"
+                                },
+                                "minItems": 1
+                            },
+                            "activation_percentage": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 100
+                            },
+                            "activation_type": {
+                                "type": ["string", "integer"],
+                                "enum": [
+                                    1,
+                                    2,
+                                    "Any",
+                                    "All"
+                                ],
+                                "$error": {
+                                    "enum": "Must be one of: 1, 2, 'Any', 'All'"
+                                }
+                            }
+                        },
+                        "required": [
+                            "targets",
+                            "activation_percentage",
+                            "activation_type"
+                        ]
+                    }
+                },
+                {
+                    "if": { "properties": { "type": { "const": "POINTS" }}},
+                    "then": {
+                        "properties": {
+                            "threshold": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 2147483647
+                            }
+                        },
+                        "required": [
+                            "threshold"
+                        ]
+                    }
+                },
+                {
+                    "if": { "properties": { "type": { "const": "TRIGGERS" }}},
+                    "then": {
+                        "properties": {
+                            "targets": {
+                                "type": "array",
+                                "items": {
+                                    "type": "string"
+                                },
+                                "minItems": 1
+                            },
+                            "activation_type": {
+                                "type": ["string", "integer"],
+                                "enum": [
+                                    1,
+                                    2,
+                                    "Any",
+                                    "All"
+                                ],
+                                "$error": {
+                                    "enum": "Must be one of: 1, 2, 'Any', 'All'"
+                                }
+                            }
+                        },
+                        "required": [
+                            "targets",
+                            "activation_type"
+                        ]
+                    }
+                },
+                {
+                    "if": { "properties": { "type": { "const": "CHALLENGES" }}},
+                    "then": {
+                        "properties": {
+                            "targets": {
+                                "type": "array",
+                                "items": {
+                                    "type": "string"
+                                },
+                                "minItems": 1
+                            },
+                            "attempt_status": {
+                                "type": ["string", "integer"],
+                                "enum": [
+                                    1,
+                                    2,
+                                    "Correct answer",
+                                    "Incorrect answer",
+                                    "Specific answer"
+                                ],
+                                "$error": {
+                                    "enum": "Must be one of: 1, 2, 'Correct answer', 'Incorrect answer', 'Specific answer'"
+                                }
+                            },
+                            "activation_type": {
+                                "type": ["string", "integer"],
+                                "enum": [
+                                    1,
+                                    2,
+                                    "Any",
+                                    "All"
+                                ],
+                                "$error": {
+                                    "enum": "Must be one of: 1, 2, 'Any', 'All'"
+                                }
+                            }
+                        },
+                        "allOf": [
+                            {
+                                "if": { "properties": { "attempt_status": { "const": "Specific answer" }}},
+                                "then": {
+                                    "properties": {
+                                        "targets": {
+                                            "maxItems": 1
+                                        },
+                                        "answers": {
+                                            "type": "array",
+                                            "minItems": 1,
+                                            "maxItems": 1,
+                                            "items": {
+                                                "type": "string"
+                                            }
+                                        }
+                                    },
+                                    "required": [
+                                        "answers"
+                                    ]
+                                }
+                            },
+                            {
+                                "if": { "properties": { "attempt_status": { "enum": [2, "Incorrect answer"] }}},
+                                "then": {
+                                    "properties": {
+                                        "number_of_attempts": {
+                                            "type": "integer",
+                                            "minimum": 1
+                                        }
+                                    },
+                                    "required": [
+                                        "number_of_attempts"
+                                    ]
+                                }
+                            }
+                        ],
+                        "required": [
+                            "targets",
+                            "attempt_status",
+                            "activation_type"
+                        ]
+                    }
+                }
+            ]
+        },
+        "effect": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string",
+                    "enum": ["TEST", "GROUP_UNLOCK", "NOTIFICATION", "BANNER_NOTIFICATION", "STORY_UNLOCK", "ALTER_ANSWER_STATE", "DIMENSION_ADJUSTMENT", "COMPOUND_DIMENSION_ADJUSTMENT"],
+                    "$error": {
+                        "enum": "Must be one of: 'TEST', 'GROUP_UNLOCK', 'NOTIFICATION', 'BANNER_NOTIFICATION', 'STORY_UNLOCK', 'ALTER_ANSWER_STATE', 'DIMENSION_ADJUSTMENT', 'COMPOUND_DIMENSION_ADJUSTMENT'"
+                    }
+                }
+            },
+            "required": [
+                "id",
+                "type"
+            ],
+            "allOf": [
+                {
+                    "if": { "properties": { "type": { "const": "TEST" }}},
+                    "then": {
+                        "properties": {
+                            "check": {
+                                "type": "string"
+                            }
+                        },
+                        "required": [
+                            "check"
+                        ]
+                    }
+                },
+                {
+                    "if": { "properties": { "type": { "const": "GROUP_UNLOCK" }}},
+                    "then": {
+                        "properties": {
+                            "targets": {
+                                "type": "array",
+                                "items": {
+                                    "type": "string"
+                                }
+                            },
+                            "run_for": {
+                                "type": "string",
+                                "enum": ["Scorer", "All"],
+                                "$error": {
+                                    "enum": "Must be one of: 'Scorer', 'All'"
+                                }
+                            }
+                        },
+                        "required": [
+                            "targets"
+                        ]
+                    }
+                },
+                {
+                    "if": { "properties": { "type": { "const": "STORY_UNLOCK" }}},
+                    "then": {
+                        "properties": {
+                            "targets": {
+                                "type": "array",
+                                "items": {
+                                    "type": "string"
+                                }
+                            },
+                            "run_for": {
+                                "type": "string",
+                                "enum": ["Scorer", "All"],
+                                "$error": {
+                                    "enum": "Must be one of: 'Scorer', 'All'"
+                                }
+                            }
+                        },
+                        "required": [
+                            "targets"
+                        ]
+                    }
+                },
+                {
+                    "if": { "properties": { "type": { "const": "NOTIFICATION" }}},
+                    "then": {
+                        "properties": {
+                            "notification_message": {
+                                "type": "string"
+                            },
+                            "run_for": {
+                                "type": "string",
+                                "enum": ["Scorer", "All"],
+                                "$error": {
+                                    "enum": "Must be one of: 'Scorer', 'All'"
+                                }
+                            }
+                        },
+                        "required": [
+                            "notification_message",
+                            "run_for"
+                        ]
+                    }
+                },
+                {
+                    "if": { "properties": { "type": { "const": "BANNER_NOTIFICATION" }}},
+                    "then": {
+                        "properties": {
+                            "banner_notification_message": {
+                                "type": "string"
+                            },
+                            "run_for": {
+                                "type": "string",
+                                "enum": ["Scorer", "All", "Public leaderboard"],
+                                "$error": {
+                                    "enum": "Must be one of: 'Scorer', 'All', 'Public leaderboard'"
+                                }
+                            }
+                        },
+                        "required": [
+                            "banner_notification_message",
+                            "run_for"
+                        ]
+                    }
+                },
+                {
+                    "if": { "properties": { "type": { "const": "ALTER_ANSWER_STATE" }}},
+                    "then": {
+                        "properties": {
+                            "targets": {
+                                "type": "array",
+                                "minItems": 1,
+                                "maxItems": 1,
+                                "items": {
+                                    "type": "string"
+                                }
+                            },
+                            "answers": {
+                                "type": "array",
+                                "minItems": 1,
+                                "maxItems": 1,
+                                "items": {
+                                    "type": "string"
+                                }
+                            },
+                            "answer_state": {
+                                "type": "string",
+                                "enum": ["Enabled", "Disabled"],
+                                "$error": {
+                                    "enum": "Must be one of: 'Enabled', 'Disabled'"
+                                }
+                            },
+                            "run_for": {
+                                "type": "string",
+                                "enum": ["Scorer", "All"],
+                                "$error": {
+                                    "enum": "Must be one of: 'Scorer', 'All'"
+                                }
+                            }
+                        },
+                        "required": [
+                            "targets",
+                            "answers",
+                            "answer_state",
+                            "run_for"
+                        ]
+                    }
+                },
+                {
+                    "if": { "properties": { "type": { "const": "DIMENSION_ADJUSTMENT" }}},
+                    "then": {
+                        "properties": {
+                            "targets": {
+                                "type": "array",
+                                "minItems": 1,
+                                "maxItems": 1,
+                                "items": {
+                                    "type": "string"
+                                }
+                            },
+                            "adjustment_targets": {
+                                "type": "array",
+                                "minItems": 1,
+                                "maxItems": 1,
+                                "items": {
+                                    "type": "string"
+                                }
+                            },
+                            "challenge_association_targets": {
+                                "type": "array",
+                                "minItems": 0,
+                                "maxItems": 1,
+                                "items": {
+                                    "type": "string"
+                                }
+                            },
+                            "run_for": {
+                                "type": "string",
+                                "enum": ["Scorer"],
+                                "$error": {
+                                    "enum": "Must be one of: 'Scorer'"
+                                }
+                            },
+                            "mode": {
+                                "type": "string",
+                                "enum": ["Greater than threshold", "Lower than threshold"],
+                                "$error": {
+                                    "enum": "Must be one of: 'Greater than threshold', 'Lower than threshold'"
+                                }
+                            },
+                            "threshold": {
+                                "type": "number",
+                                "minimum": -2147483648,
+                                "maximum": 2147483647
+                            },
+                            "step": {
+                                "type": "number",
+                                "minimum": 0.01,
+                                "maximum": 2147483647
+                            },
+                            "adjustment": {
+                                "type": "number",
+                                "minimum": -2147483648,
+                                "maximum": 2147483647
+                            }
+                        },
+                        "required": [
+                            "targets",
+                            "adjustment_targets",
+                            "run_for",
+                            "mode",
+                            "threshold",
+                            "step",
+                            "adjustment"
+                        ]
+                    }
+                },
+                {
+                    "if": { "properties": { "type": { "const": "COMPOUND_DIMENSION_ADJUSTMENT" }}},
+                    "then": {
+                        "properties": {
+                            "targets": {
+                                "type": "array",
+                                "minItems": 1,
+                                "items": {
+                                    "properties": {
+                                        "id": {
+                                            "type": "string"
+                                        },
+                                        "mode": {
+                                            "type": "string",
+                                            "enum": ["Less than", "Less than or equal", "Equal", "Greater than or equal", "Greater than"],
+                                            "$error": {
+                                                "enum": "Must be one of: 'Less than', 'Less than or equal', 'Equal', 'Greater than or equal', 'Greater than'"
+                                            }
+                                        },
+                                        "threshold": {
+                                            "type": "number",
+                                            "minimum": -2147483648,
+                                            "maximum": 2147483647
+                                        }
+                                    },
+                                    "required": [
+                                        "id",
+                                        "mode",
+                                        "threshold"
+                                    ]
+                                }
+                            },
+                            "adjustment_targets": {
+                                "type": "array",
+                                "minItems": 1,
+                                "maxItems": 1,
+                                "items": {
+                                    "type": "string"
+                                }
+                            },
+                            "challenge_association_targets": {
+                                "type": "array",
+                                "minItems": 0,
+                                "maxItems": 1,
+                                "items": {
+                                    "type": "string"
+                                }
+                            },
+                            "run_for": {
+                                "type": "string",
+                                "enum": ["Scorer"],
+                                "$error": {
+                                    "enum": "Must be one of: 'Scorer'"
+                                }
+                            },
+                            "adjustment": {
+                                "type": "number",
+                                "minimum": -2147483648,
+                                "maximum": 2147483647
+                            }
+                        },
+                        "required": [
+                            "targets",
+                            "adjustment_targets",
+                            "run_for",
+                            "adjustment"
+                        ]
+                    }
+                }
+            ]
+        },
+        "penalty": {
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "type": "boolean"
+                }
+            },
+            "allOf": [
+                {
+                    "if": {"properties": {"enabled": {"const": true}}},
+                    "then": {
+                        "properties": {
+                            "freeAttempts": {
+                                "type": "number",
+                                "minimum": 0
+                            },
+                            "maximumPenalties": {
+                                "type": ["number", "null"],
+                                "if": {"type":  "number"},
+                                "then": {"minimum": 1}
+                            },
+                            "pointPenalty": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 2147483647
+                            }
+                        },
+                        "required": [
+                            "freeAttempts",
+                            "maximumPenalties",
+                            "pointPenalty"
+                        ]
+                    }
+                }
+            ],
+            "required": [
+                "enabled"
+            ]
+        },
+        "attemptLimit": {
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "type": "boolean"
+                }
+            },
+            "allOf": [
+                {
+                    "if": {"properties": {"enabled": {"const": true}}},
+                    "then": {
+                        "properties": {
+                            "maximumAttempts": {
+                                "type": "number",
+                                "minimum": 1
+                            }
+                        },
+                        "required": [
+                            "maximumAttempts"
+                        ]
+                    }
+                }
+            ],
+            "required": [
+                "enabled"
+            ]
+        },
+        "packageFile": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                }
+            },
+            "required": [
+                "id"
+            ]
+        },
+        "challengeFile": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "visibility": {
+                    "type": "string",
+                    "enum": ["Visible", "Invisible"],
+                    "$error": {
+                        "enum": "Must be one of: 'Visible', 'Invisible'"
+                    }
+                }
+            },
+            "required": [
+                "id",
+                "visibility"
+            ]
+        },
+        "story": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string",
+                    "enum": ["Chat"],
+                    "$error": {
+                        "enum": "Must be one of: 'Chat'"
+                    }
+                },
+                "autoplay": {
+                    "type": "boolean"
+                },
+                "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                },
+                "content": {
+                    "$ref": "#/$defs/storyContent"
+                }
+            },
+            "required": [
+                "id",
+                "type",
+                "autoplay",
+                "name",
+                "content"
+            ]
+        },
+        "storyContent": {
+            "type": "object",
+            "oneOf": [
+                {
+                    "if": {
+                        "properties": {
+                            "type": {
+                                "const": "Chat"
+                            }
+                        }
+                    },
+                    "then": {
+                        "properties": {
+                            "actors": {
+                                "type": "array",
+                                "items": {
+                                    "$ref": "#/$defs/chatStoryActor"
+                                },
+                                "minItems": 1
+                            },
+                            "messages": {
+                                "type": "array",
+                                "items": {
+                                    "$ref": "#/$defs/chatStoryMessage"
+                                },
+                                "minItems": 1
+                            }
+                        },
+                        "required": [
+                            "actors",
+                            "messages"
+                        ]
+                    }
+                }
+            ]
+        },
+        "chatStoryActor": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "description": "A unique actor ID",
+                    "examples": [
+                        "actor-one",
+                        "actor-two"
+                    ]
+                },
+                "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 50
+                },
+                "appearAsPlayer": {
+                    "type": "boolean"
+                },
+                "avatar": {
+                    "type": ["string", "null"],
+                    "description": "An existing actor avatar image to reuse for this actor",
+                    "examples": [
+                        "MDFmM2ZlZjAwMTFmYmZiOTEwZTEzNzUxYzhmOGEwMzg5ZGIzNzY5ZjNhODg2MzZlYTkxNjllMGU3MTI1ZTE1YzM5ZDhkMDAwMWQ4YjI1MjZiOWI4N2M3ODk1ZDFlY2Zh",
+                        "Mzg1YjY2NGVkODE3NjQxMDMxMmU1YjcxYWNhZDJmNTM2NDM2MGIwNTQyYzI3ZTA3ZWQ5NDNlZmE1YTU5NTBiMjBkZTk3MGI5NzdjOWVjNzZjZDdjM2E5OTEyMDQ4YWE2"
+                    ]
+                }
+            },
+            "required": [
+                "id",
+                "name",
+                "appearAsPlayer"
+            ]
+        },
+        "chatStoryMessage": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "description": "A unique message ID",
+                    "examples": [
+                        "message-one",
+                        "message-two"
+                    ]
+                },
+                "actor": {
+                    "type": "string",
+                    "description": "The corresponding actor ID",
+                    "examples": [
+                        "actor-one",
+                        "actor-two"
+                    ]
+                },
+                "text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1000
+                },
+                "delay": {
+                    "type": "integer"
+                }
+            },
+            "required": [
+                "id",
+                "actor",
+                "text"
+            ]
+        },
+        "answer": {
+            "type": "object",
+            "properties": {
+                "value": {},
+                "points": {
+                    "type": "number",
+                    "minimum": -2147483648,
+                    "maximum": 2147483647
+                },
+                "correct": {
+                    "type": "boolean"
+                },
+                "state": {
+                    "type": "string",
+                    "enum": [
+                        "Enabled",
+                        "Disabled"
+                    ],
+                    "$error": {
+                        "enum": "Must be one of: 'Enabled', 'Disabled'"
+                    }
+                },
+                "dimensions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/answerDimension"
+                    },
+                    "minItems": 1
+                }
+            },
+            "allOf": [
+                {
+                    "if": { "properties": { "correct": { "const": false }}},
+                    "then": {
+                        "properties": {
+                            "points": {
+                                "maximum": 0
+                            }
+                        }
+                    }
+                }
+            ],
+            "anyOf": [
+                {
+                    "required": ["points"]
+                },
+                {
+                    "required": ["dimensions"]
+                }
+            ],
+            "required": ["value", "correct"]
+        },
+        "debrief": {
+            "type": "object",
+            "properties": {
+                "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 250
+                },
+                "content": {
+                    "type": "string",
+                    "minLength": 0,
+                    "maxLength": 10000
+                },
+                "activationMode": {
+                    "type": "string",
+                    "enum": ["All answers", "Any correct answer", "Any incorrect answer", "Specific answers"],
+                    "$error": {
+                        "enum": "Must be one of: 'All answers', 'Any correct answer', 'Any incorrect answer', 'Specific answers'"
+                    }
+                },
+                "activatingAnswers": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                        "type": "string",
+                        "minLength": 0,
+                        "maxLength": 255
+                    }
+                }
+            },
+            "required": [
+                "title",
+                "content",
+                "activationMode"
+            ],
+            "allOf": [
+                {
+                    "if": {
+                        "properties": {
+                            "activationMode": {
+                                "const": "Specific answers"
+                            }
+                        }
+                    },
+                    "then": {
+                        "required": [
+                            "activatingAnswers"
+                        ]
+                    }
+                }
+            ]
+        },
+        "dimension": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "examples": [
+                        "dimension-one",
+                        "dimension-two"
+                    ]
+                },
+                "isPrimary": {
+                    "type": "boolean"
+                },
+                "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 50
+                },
+                "startingValue": {
+                    "type": "number",
+                    "minimum": -2147483648,
+                    "maximum": 2147483647
+                },
+                "displayMode": {
+                    "type": "string",
+                    "enum": ["Before and after completion", "After completion", "Never"],
+                    "$error": {
+                        "enum": "Must be one of: 'Before and after completion', 'After completion', 'Never'"
+                    }
+                },
+                "unit": {
+                    "type": ["string", "null"],
+                    "minLength": 1,
+                    "maxLength": 10
+                },
+                "unitPlacement": {
+                    "type": ["string", "null"],
+                    "enum": ["Before value", "After value", null],
+                    "$error": {
+                        "enum": "Must be one of: 'Before value', 'After value', null"
+                    }
+                },
+                "precision": {
+                    "type": ["string", "null"],
+                    "enum": ["No decimal place", "One decimal place", "Two decimal places", null],
+                    "$error": {
+                        "enum": "Must be one of: 'No decimal place', 'One decimal place', 'Two decimal places', null"
+                    }
+                }
+            },
+            "required": ["id", "isPrimary", "label", "startingValue", "displayMode"],
+            "allOf": [
+                {
+                    "if": {
+                        "properties": {
+                            "unit": {
+                                "type": "string"
+                            }
+                        },
+                        "required": ["unit"]
+                    },
+                    "then": {
+                        "properties": {
+                            "unitPlacement": {
+                                "type": "string",
+                                "enum": ["Before value", "After value"],
+                                "$error": {
+                                    "enum": "Must be one of: 'Before value', 'After value'"
+                                }
+                            }
+                        },
+                        "required": ["unitPlacement"]
+                    }
+                },
+                {
+                    "if": {
+                        "properties": {
+                            "isPrimary": {
+                                "const": true
+                            }
+                        }
+                    },
+                    "then": {
+                        "properties": {
+                            "displayMode": {
+                                "enum": ["Before and after completion", "After completion"],
+                                "$error": {
+                                    "enum": "Must be one of: 'Before and after completion', 'After completion'"
+                                }
+                            }
+                        }
+                    }
+                }
+            ]
+        },
+        "answerDimension": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "examples": [
+                        "dimension-one",
+                        "dimension-two"
+                    ]
+                },
+                "value": {
+                    "type": "number",
+                    "minimum": -2147483648,
+                    "maximum": 2147483647
+                }
+            },
+            "required": ["id", "value"]
+        },
+        "parameter": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40,
+                    "pattern": "^(?!RIO_)[a-zA-Z0-9_]*$",
+                    "examples": [
+                        "WEBSITE_ADDRESS",
+                        "website_address",
+                        "STAFF_NAME"
+                    ],
+                    "description": "A parameter name that can only consist of alphanumeric characters along with underscore. It must not start with \"RIO_\"."
+                },
+                "value": {
+                    "type": "string",
+                    "minLength": 0,
+                    "maxLength": 2048,
+                    "examples": [
+                        "https://example.com",
+                        "Example"
+                    ]
+                }
+            },
+            "required": ["name", "value"]
+        },
+        "triggerAchievement": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                },
+                "description": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                },
+                "image": {
+                    "type": "string",
+                    "description": "An existing achievement image hashed id to reuse for this achievement",
+                    "examples": [
+                        "MDFmM2ZlZjAwMTFmYmZiOTEwZTEzNzUxYzhmOGEwMzg5ZGIzNzY5ZjNhODg2MzZlYTkxNjllMGU3MTI1ZTE1YzM5ZDhkMDAwMWQ4YjI1MjZiOWI4N2M3ODk1ZDFlY2Zh",
+                        "Mzg1YjY2NGVkODE3NjQxMDMxMmU1YjcxYWNhZDJmNTM2NDM2MGIwNTQyYzI3ZTA3ZWQ5NDNlZmE1YTU5NTBiMjBkZTk3MGI5NzdjOWVjNzZjZDdjM2E5OTEyMDQ4YWE2"
+                    ]
+                }
+            },
+            "required": [
+                "name",
+                "description",
+                "image"
+            ]
+        }
+    }
+}

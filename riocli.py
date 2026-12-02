@@ -4,6 +4,7 @@
 # dependencies = [
 #     "requests",
 #     "jsonschema>=4.18",
+#     "pyyaml",
 # ]
 # ///
 
@@ -11,11 +12,15 @@ import sys
 import os
 import json
 import pathlib
+import re
+import tempfile
 import argparse
 import configparser
 from datetime import datetime, timezone
+from typing import Callable, NamedTuple
 import requests
 import jsonschema
+import yaml
 from referencing import Registry
 from referencing.exceptions import NoSuchResource, Unresolvable
 
@@ -26,6 +31,10 @@ credentialfiledefault = pathlib.Path.home() / '.rio' / 'credentials'
 apiserver = 'https://ranges.io'
 debug = False
 debrieftitle = 'Answers and Hints'
+# Never fold long lines; each paragraph stays on one line of the YAML source
+yamlwidth = 1 << 20
+# Fields whose strings are group or challenge IDs
+referencefields = ('targets', 'groups', 'pointsTo')
 
 
 class RiocliError(Exception):
@@ -164,17 +173,17 @@ def readpackagefile(packagefile: str, validate: bool = True) -> dict:
 
 
 def _readschema(schemafile: str = None):
-    """Load a recognized JSON Schema without downloading documentation."""
+    """Load the package JSON Schema: schemafile, or the copy bundled with riocli."""
     path = pathlib.Path(schemafile) if schemafile is not None else (
-        pathlib.Path(__file__).resolve().parent / 'schema' / 'package.schema.v2.json')
+        pathlib.Path(__file__).resolve().parent / 'riocli_schema' / 'package.schema.v2.json')
     try:
         with path.open('r', encoding='utf-8') as f:
             schema = json.load(f)
     except OSError as e:
         guidance = ''
         if schemafile is None:
-            guidance = (' Download the package JSON Schema from https://ranges.io/development '
-                        'and save it there, or specify --schema-file FILE.')
+            guidance = (' The schema bundled with riocli is missing; reinstall riocli, '
+                        'or specify --schema-file FILE.')
         raise RiocliError(f'Cannot read schema file {path}: {e.strerror}.{guidance}')
     except (json.JSONDecodeError, UnicodeError) as e:
         raise RiocliError(f'Invalid JSON in schema file {path}: {e}')
@@ -234,7 +243,7 @@ def _semanticerrors(package: dict) -> list:
 
 
 def validatepackage(packagefile: str, schemafile: str = None) -> dict:
-    """Validate a local export with the author-supplied schema and known ID rules."""
+    """Validate a local export with the package JSON Schema and known ID rules."""
     package = readpackagefile(packagefile, validate=False)
     schema, validator = _readschema(schemafile)
     try:
@@ -451,8 +460,12 @@ def _listids(items: list):
     return ids
 
 
-def _packagedifferences(remote, local, path='') -> list:
-    """Describe changed field paths without printing answer values."""
+def _packagedifferences(remote, local, path='', keepremote=()) -> list:
+    """Describe changed field paths without printing answer values.
+
+    Keys named in keepremote that the local package omits are not reported; the
+    server generates them (tokens) when a package arrives without them.
+    """
     changes = []
     if isinstance(remote, dict) and isinstance(local, dict):
         for key in sorted(remote.keys() | local.keys()):
@@ -460,9 +473,10 @@ def _packagedifferences(remote, local, path='') -> list:
             if key not in remote:
                 changes.append(f'Added: {field}')
             elif key not in local:
-                changes.append(f'Removed: {field}')
+                if key not in keepremote:
+                    changes.append(f'Removed: {field}')
             else:
-                changes.extend(_packagedifferences(remote[key], local[key], field))
+                changes.extend(_packagedifferences(remote[key], local[key], field, keepremote))
     elif isinstance(remote, list) and isinstance(local, list) and \
             _listids(remote) is not None and _listids(local) is not None:
         # Match items by ID so an insertion does not report every later item as changed
@@ -472,7 +486,7 @@ def _packagedifferences(remote, local, path='') -> list:
             if itemid not in remoteids:
                 changes.append(f'Added: {field} (id {itemid!r})')
             else:
-                changes.extend(_packagedifferences(remote[remoteids.index(itemid)], local[index], field))
+                changes.extend(_packagedifferences(remote[remoteids.index(itemid)], local[index], field, keepremote))
         for index, itemid in enumerate(remoteids):
             if itemid not in localids:
                 changes.append(f'Removed: {path}.{index} (id {itemid!r})')
@@ -486,17 +500,19 @@ def _packagedifferences(remote, local, path='') -> list:
             elif index >= len(local):
                 changes.append(f'Removed: {field}')
             else:
-                changes.extend(_packagedifferences(remote[index], local[index], field))
+                changes.extend(_packagedifferences(remote[index], local[index], field, keepremote))
     elif type(remote) is not type(local) or remote != local:
         changes.append(f'Changed: {path or "package"}')
     return changes
 
 
-def updatepackage(token: str, uuid: str, packagefile: str, schemafile=None, dryrun=False):
+def updatepackage(token: str, uuid: str, packagefile: str, schemafile=None, dryrun=False, keepremote=()):
     """Validate, compare, back up, and replace a complete remote package.
 
     Return the freshly retrieved stored response, or None for a dry run or when
-    nothing changed. A PUT is never retried, including when the service may have accepted it.
+    nothing changed. keepremote names server-generated keys whose absence from the
+    local file is not a change. A PUT is never retried, including when the service
+    may have accepted it.
     """
     package = validatepackage(packagefile, schemafile)
     remote = json.loads(getpackage(token, uuid))
@@ -510,7 +526,7 @@ def updatepackage(token: str, uuid: str, packagefile: str, schemafile=None, dryr
     _requireedit(remote, uuid)
     original = summary.get('export')
     _validatepackage(original)
-    changes = _packagedifferences(original, package)
+    changes = _packagedifferences(original, package, keepremote=keepremote)
     # Skip the write entirely; a PUT lets the server renumber IDs and drop empty fields
     if not changes:
         print('No differences found; the package was not replaced.')
@@ -796,6 +812,338 @@ def printexport(package: dict, outputfile: str = None) -> None:
         raise RiocliError(f'Cannot write output file {outputfile}: {e}')
 
 
+class _YamlDumper(yaml.SafeDumper):
+    """Write multi-line text as literal blocks so briefings and hints read as Markdown.
+
+    PyYAML refuses block style for text with tabs or trailing spaces, which
+    Markdown uses, and falls back to one long quoted line. A literal block keeps
+    both exactly, so allow it; _dumpyaml() checks the round trip regardless.
+    """
+
+    def analyze_scalar(self, scalar):
+        analysis = super().analyze_scalar(scalar)
+        if '\n' in scalar and '\r' not in scalar and \
+                all(ch.isprintable() or ch in '\n\t' for ch in scalar):
+            analysis.allow_block = True
+        return analysis
+
+
+def _representstr(dumper, value):
+    style = '|' if '\n' in value else None
+    return dumper.represent_scalar('tag:yaml.org,2002:str', value, style=style)
+
+
+_YamlDumper.add_representer(str, _representstr)
+
+
+def _dumpyaml(data) -> str:
+    """Serialize data as YAML, using literal blocks for text where they load back unchanged."""
+    text = yaml.dump(data, Dumper=_YamlDumper, sort_keys=False, allow_unicode=True, width=yamlwidth)
+    if yaml.safe_load(text) != data:
+        text = yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=yamlwidth)
+    return text
+
+
+class _UniqueKeyLoader(yaml.SafeLoader):
+    """A safe loader that rejects duplicate mapping keys instead of keeping the last value."""
+
+    def construct_mapping(self, node, deep=False):
+        seen = set()
+        for keynode, _ in node.value:
+            key = self.construct_object(keynode, deep=deep)
+            if key in seen:
+                raise yaml.constructor.ConstructorError(
+                    None, None, f'duplicate key {key!r}', keynode.start_mark)
+            seen.add(key)
+        return super().construct_mapping(node, deep)
+
+
+def _loadyaml(path: pathlib.Path) -> dict:
+    """Read one YAML source file, which must hold a mapping with no duplicate keys."""
+    try:
+        with path.open('r', encoding='utf-8') as f:
+            data = yaml.load(f, Loader=_UniqueKeyLoader)  # noqa: S506 - a SafeLoader subclass
+    except OSError as e:
+        raise RiocliError(f'Cannot read YAML file {path}: {e.strerror}')
+    except (yaml.YAMLError, UnicodeError) as e:
+        raise RiocliError(f'Invalid YAML in {path}: {e}')
+    if not isinstance(data, dict):
+        raise RiocliError(f'Invalid YAML in {path}: expected a mapping.')
+    return data
+
+
+def _slug(title: str, taken: set) -> str:
+    """Return a file-safe name for a title, unique within taken."""
+    base = re.sub(r'[^a-z0-9]+', '-', str(title).lower()).strip('-')[:60].rstrip('-') or 'item'
+    slug, number = base, 2
+    while slug in taken:
+        slug, number = f'{base}-{number}', number + 1
+    taken.add(slug)
+    return slug
+
+
+def _maptext(node, function):
+    """Apply function to every string in a JSON structure, returning a new structure."""
+    if isinstance(node, dict):
+        return {key: _maptext(value, function) for key, value in node.items()}
+    if isinstance(node, list):
+        return [_maptext(value, function) for value in node]
+    if isinstance(node, str):
+        return function(node)
+    return node
+
+
+def _mapreferences(node, function):
+    """Apply function to the strings in fields that hold group or challenge IDs.
+
+    Trigger conditions and effects name IDs in targets, progressive unlocks in
+    groups, and pointer challenges in pointsTo. Other strings are left alone, so
+    an answer that happens to equal an ID is never rewritten.
+    """
+    if isinstance(node, list):
+        return [_mapreferences(value, function) for value in node]
+    if not isinstance(node, dict):
+        return node
+    mapped = {}
+    for key, value in node.items():
+        if key in referencefields:
+            mapped[key] = _maptext(value, function)
+        else:
+            mapped[key] = _mapreferences(value, function)
+    return mapped
+
+
+def _ordered(challenge: dict) -> dict:
+    """Put the fields an author edits most at the top of a challenge file."""
+    first = ['shortTitle', 'longTitle', 'difficulty', 'briefing', 'answer', 'hints', 'debriefs', 'penalty']
+    keys = [key for key in first if key in challenge] + [key for key in challenge if key not in first]
+    return {key: challenge[key] for key in keys}
+
+
+def exportyaml(package: dict, outputdir: str, packageid: str = '') -> list:
+    """Write a package as a YAML source directory and return the files written.
+
+    Groups and challenges become one file each, named by a slug of their title
+    and ordered by the lists in package.yaml and group.yaml. Their IDs and the
+    server-generated tokens are dropped: buildyaml() assigns positional IDs,
+    as the server does. Strings that refer to a group or challenge ID become
+    ref:group:<group> and ref:challenge:<group>/<challenge>.
+    """
+    _validatepackage(package)
+    root = pathlib.Path(outputdir)
+    if root.exists() and any(root.iterdir()):
+        raise RiocliError(f'Output directory {outputdir} is not empty; refusing to overwrite it.')
+
+    crlf = []
+
+    def tolf(text):
+        if '\r\n' in text:
+            crlf.append(text)
+        return text.replace('\r\n', '\n')
+
+    package = _maptext(package, tolf)
+    lineendings = 'crlf' if crlf else 'lf'
+
+    references = {}
+    groupslugs = set()
+    layout = []
+    for group in package['groups']:
+        groupslug = _slug(group.get('name') or group.get('id'), groupslugs)
+        references[group.get('id')] = f'ref:group:{groupslug}'
+        challengeslugs = set()
+        challenges = []
+        for challenge in group['challenges']:
+            slug = _slug(challenge.get('shortTitle') or challenge.get('id'), challengeslugs)
+            references[challenge.get('id')] = f'ref:challenge:{groupslug}/{slug}'
+            challenges.append((slug, challenge))
+        layout.append((groupslug, group, challenges))
+    references.pop(None, None)
+
+    def withrefs(node):
+        return _mapreferences(node, lambda text: references.get(text, text))
+
+    files = {}
+    top = {'riocli': {'packageId': packageid or '', 'lineEndings': lineendings}}
+    for key, value in package.items():
+        if key == 'groups':
+            top['groups'] = [groupslug for groupslug, _, _ in layout]
+        elif key != 'token':
+            top[key] = withrefs(value)
+    files[root / 'package.yaml'] = top
+    for groupslug, group, challenges in layout:
+        groupdir = root / 'groups' / groupslug
+        groupdata = {}
+        for key, value in group.items():
+            if key == 'challenges':
+                groupdata['challenges'] = [slug for slug, _ in challenges]
+            elif key != 'id':
+                groupdata[key] = withrefs(value)
+        files[groupdir / 'group.yaml'] = groupdata
+        for slug, challenge in challenges:
+            fields = {key: value for key, value in challenge.items() if key not in ('id', 'token')}
+            files[groupdir / f'{slug}.yaml'] = withrefs(_ordered(fields))
+
+    try:
+        for path, data in files.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(_dumpyaml(data), encoding='utf-8')
+    except (OSError, UnicodeError) as e:
+        raise RiocliError(f'Cannot write YAML source in {outputdir}: {e}')
+    return list(files)
+
+
+def _slugs(data: dict, key: str, path: pathlib.Path) -> list:
+    """Return the ordered list of slugs under key, rejecting duplicates."""
+    slugs = data.get(key)
+    if not isinstance(slugs, list) or not all(isinstance(slug, str) and slug for slug in slugs):
+        raise RiocliError(f'{path}: {key} must be a list of file names without the .yaml extension.')
+    duplicates = sorted({slug for slug in slugs if slugs.count(slug) > 1})
+    if duplicates:
+        raise RiocliError(f'{path}: {key} lists {", ".join(duplicates)} more than once.')
+    return slugs
+
+
+def _unlisted(directory: pathlib.Path, listed: list, ignore: set) -> list:
+    """Return YAML files in directory that the ordering list does not name."""
+    return sorted(path.name for path in directory.glob('*.yaml')
+                  if path.stem not in listed and path.name not in ignore)
+
+
+def buildyaml(sourcedir: str):
+    """Assemble a YAML source directory into a package export.
+
+    Return (package, riocli settings). Raise RiocliError for missing or unlisted
+    files and for ref: strings that name no group or challenge.
+    """
+    root = pathlib.Path(sourcedir)
+    packagefile = root / 'package.yaml'
+    top = _loadyaml(packagefile)
+    settings = top.pop('riocli', None) or {}
+    if not isinstance(settings, dict) or settings.get('lineEndings', 'lf') not in ('lf', 'crlf'):
+        raise RiocliError(f'{packagefile}: riocli.lineEndings must be lf or crlf.')
+    groupslugs = _slugs(top, 'groups', packagefile)
+    extra = sorted(path.name for path in (root / 'groups').glob('*') if path.is_dir() and path.name not in groupslugs)
+    if extra:
+        raise RiocliError(f'{packagefile}: groups does not list the directories {", ".join(extra)}.')
+
+    packageid = top.get('id') or 'package_1'
+    references = {}
+    groups = []
+    for groupnumber, groupslug in enumerate(groupslugs, start=1):
+        groupdir = root / 'groups' / groupslug
+        groupfile = groupdir / 'group.yaml'
+        group = _loadyaml(groupfile)
+        challengeslugs = _slugs(group, 'challenges', groupfile)
+        extra = _unlisted(groupdir, challengeslugs, {'group.yaml'})
+        if extra:
+            raise RiocliError(f'{groupfile}: challenges does not list {", ".join(extra)}.')
+        groupid = f'{packageid}_group_{groupnumber}'
+        references[f'ref:group:{groupslug}'] = groupid
+        challenges = []
+        for challengenumber, slug in enumerate(challengeslugs, start=1):
+            challengeid = f'{groupid}_challenge_{challengenumber}'
+            references[f'ref:challenge:{groupslug}/{slug}'] = challengeid
+            challenges.append({'id': challengeid, **_loadyaml(groupdir / f'{slug}.yaml')})
+        group['challenges'] = challenges
+        groups.append({'id': groupid, **group})
+    top['groups'] = groups
+
+    unresolved = set()
+
+    def resolve(text):
+        if text.startswith('ref:') and text not in references:
+            unresolved.add(text)
+        return references.get(text, text)
+
+    package = _mapreferences(top, resolve)
+    if settings.get('lineEndings') == 'crlf':
+        package = _maptext(package, lambda text: text.replace('\r\n', '\n').replace('\n', '\r\n'))
+    if unresolved:
+        raise RiocliError('Unresolved references (no such group or challenge file):\n' + '\n'.join(sorted(unresolved)))
+    _validatepackage(package)
+    return package, settings
+
+
+def _writejson(package: dict, outputfile: str) -> None:
+    """Write a built package as JSON, replacing any earlier build output."""
+    try:
+        with open(outputfile, 'w', encoding='utf-8') as fp:
+            fp.write(json.dumps(package, indent=4) + '\n')
+    except (OSError, UnicodeError) as e:
+        raise RiocliError(f'Cannot write output file {outputfile}: {e}')
+
+
+def buildsourcefile(sourcedir: str, outputfile: str = None, schemafile: str = None,
+                    sourceformat: str = 'yaml') -> dict:
+    """Build a source directory, validate it with the schema, and write or print the JSON."""
+    package, _ = sourceformats[sourceformat].build(sourcedir)
+    with tempfile.TemporaryDirectory() as directory:
+        built = os.path.join(directory, 'package.json')
+        _writejson(package, built)
+        validatepackage(built, schemafile)
+    if outputfile:
+        _writejson(package, outputfile)
+    else:
+        print(json.dumps(package, indent=4))
+    return package
+
+
+def _setpackageidyaml(sourcedir: str, packageid: str) -> pathlib.Path:
+    """Record a new package ID in package.yaml without rewriting the rest of the file."""
+    packagefile = pathlib.Path(sourcedir) / 'package.yaml'
+    text = packagefile.read_text(encoding='utf-8')
+    updated, count = re.subn(r'^(  packageId:).*$', rf"\g<1> '{packageid}'", text, count=1, flags=re.MULTILINE)
+    if count != 1:
+        raise RiocliError(f'Created package {packageid}, but could not find riocli.packageId in {packagefile}. '
+                          'Add it by hand before publishing again.')
+    packagefile.write_text(updated, encoding='utf-8')
+    return packagefile
+
+
+class SourceFormat(NamedTuple):
+    """The functions that read and write one source directory format."""
+
+    export: Callable  # (package, outputdir, packageid) -> list of written paths
+    build: Callable  # (sourcedir) -> (package, riocli settings)
+    setpackageid: Callable  # (sourcedir, packageid) -> path of the file updated
+
+
+sourceformats = {
+    'yaml': SourceFormat(exportyaml, buildyaml, _setpackageidyaml),
+}
+
+
+def publishsource(token: str, sourcedir: str, schemafile: str = None, dryrun: bool = False,
+                  sourceformat: str = 'yaml'):
+    """Build a source directory and replace the package it names, or create one.
+
+    When riocli.packageId is set, replace that package with update-package's
+    checks, diff, and backup. When it is empty, import a new package and record
+    its ID in the source. Return a package response, or None when nothing was written.
+    """
+    handler = sourceformats[sourceformat]
+    package, settings = handler.build(sourcedir)
+    packageid = settings.get('packageId') or ''
+    with tempfile.TemporaryDirectory() as directory:
+        built = os.path.join(directory, 'package.json')
+        _writejson(package, built)
+        if packageid:
+            return updatepackage(token, packageid, built, schemafile, dryrun, keepremote=('token',))
+        validatepackage(built, schemafile)
+    if dryrun:
+        print('Dry run: riocli.packageId is empty, so publishing would create a new package.')
+        return None
+    response = _request('AddPackage', 'POST', apipackage, token, json.dumps(package))
+    try:
+        packageid = json.loads(response)['package']['id']
+    except (ValueError, TypeError, KeyError):
+        raise RiocliError('A package may have been created, but the response has no package ID. '
+                          'Find it with list-packages and add it to riocli.packageId before publishing again.')
+    recorded = handler.setpackageid(sourcedir, packageid)
+    print(f'Created package {packageid} and recorded it in {recorded}.')
+    return response
+
+
 def markpackageready(token: str, uuid: str) -> str:
     """Mark a package ready, returning the service response unchanged."""
     return _request('MarkPackageReady', 'PATCH', f'{apipackage}/{uuid}/ready', token)
@@ -973,6 +1321,9 @@ AVAILABLE SERVICES
        o add-package
        o validate-package
        o update-package
+       o export-source
+       o build-source
+       o publish-source
        o mark-package-ready
        o get-user-identity
        o list-files
@@ -1073,10 +1424,10 @@ DESCRIPTION
         validate-package checks a local export or API envelope without an API
         token or network access. All validation errors use dotted field paths.
 
-        --schema-file selects the downloaded package.schema.v2.json, not the
-        OpenAPI document. Otherwise, look in schema/ beside riocli.py.
-        Authors can download it after signing in at https://ranges.io/development.
-        A missing schema is an error; validation is never skipped.
+        Validation uses the package JSON Schema bundled with riocli, a copy of
+        https://ranges.io/schema/package.schema.v2.json. --schema-file selects
+        another copy of that schema (not the OpenAPI document). A missing
+        schema is an error; validation is never skipped.
 
 USAGE
 
@@ -1084,7 +1435,7 @@ USAGE
 
 EXAMPLE
 
-        riocli validate-package --packagefile package.json --schema-file schema.json
+        riocli validate-package --packagefile package.json
 
 """
 
@@ -1098,9 +1449,8 @@ DESCRIPTION
         without writing a backup or replacing the package. When nothing has
         changed, nothing is written.
 
-        --schema-file selects the downloaded package.schema.v2.json. Otherwise,
-        look in schema/ beside riocli.py. Download it after signing in at
-        https://ranges.io/development. Both dry runs and writes require a schema.
+        Validation uses the bundled package JSON Schema, or --schema-file;
+        see validate-package. Both dry runs and writes validate the package.
 
         A replacement saves the original export in ~/.rio/backups/, sends a
         full replacement, then retrieves the stored package and reports status.
@@ -1120,6 +1470,92 @@ USAGE
 EXAMPLE
 
         riocli update-package --packageid ID --packagefile package.json --dry-run
+
+"""
+
+
+def _parser_exportsource_help(parser):
+    return f"""
+DESCRIPTION
+
+        export-source writes a package as a source directory for editing and
+        version control. Read the package from the service with --packageid,
+        or from a local export with --packagefile. An existing, non-empty
+        output directory is never overwritten. --format selects the file
+        format; yaml, the default, is the only one.
+
+        The yaml format writes package.yaml, then groups/<group>/group.yaml
+        and one <challenge>.yaml file per challenge. package.yaml and
+        group.yaml list the group and challenge file names in package order.
+        Group and challenge IDs and server tokens are omitted; build-source
+        assigns positional IDs, as the service does. References to a group or
+        challenge become ref:group:<group> and ref:challenge:<group>/<challenge>.
+
+        Multi-line text is written as YAML literal blocks with LF line endings.
+        riocli.lineEndings in package.yaml records whether the package used
+        CRLF, and build-source restores it. With --packageid, riocli.packageId
+        records the package that publish-source replaces.
+
+USAGE
+
+        {parser.format_usage()}
+
+EXAMPLE
+
+        riocli export-source --packageid ID --output-dir package
+        riocli export-source --packagefile package.json --output-dir package
+
+"""
+
+
+def _parser_buildsource_help(parser):
+    return f"""
+DESCRIPTION
+
+        build-source assembles a source directory written by export-source
+        into a package export, validates it like validate-package, and writes
+        the JSON to stdout or to --output-file. The output file is build
+        output and is replaced. --format must match the source; yaml is the
+        default.
+
+        Missing or unlisted group and challenge files, and ref: values that
+        name no group or challenge, are errors.
+
+USAGE
+
+        {parser.format_usage()}
+
+EXAMPLE
+
+        riocli build-source --source-dir package --output-file package.json
+
+"""
+
+
+def _parser_publishsource_help(parser):
+    return f"""
+DESCRIPTION
+
+        publish-source builds a source directory and sends it to the service.
+        When riocli.packageId in the source is set, it replaces that package
+        with the same validation, permission check, change summary, and backup
+        as update-package. When riocli.packageId is empty, it imports a new
+        package and writes the new ID into the source (package.yaml for the
+        yaml format); commit that change so the next publish replaces the
+        same package.
+
+        --dry-run builds and validates, then shows the changes or reports
+        that a new package would be created, without writing anything.
+        Publishing never marks a package ready; use mark-package-ready.
+
+USAGE
+
+        {parser.format_usage()}
+
+EXAMPLE
+
+        riocli publish-source --source-dir package --dry-run
+        riocli publish-source --source-dir package
 
 """
 
@@ -1404,6 +1840,34 @@ def _parse_process():
     parser_updatepackage.add_argument('--dry-run', action='store_true')
     parser_updatepackage.epilog = _parser_updatepackage_help(parser_updatepackage)
 
+    # export-source
+    parser_exportsource = packagesubparser.add_parser('export-source',
+                                                      formatter_class=argparse.RawTextHelpFormatter)
+    exportsourcefrom = parser_exportsource.add_mutually_exclusive_group(required=True)
+    exportsourcefrom.add_argument('-p', '--packageid', type=str)
+    exportsourcefrom.add_argument('-f', '--packagefile', type=str)
+    parser_exportsource.add_argument('--output-dir', type=str, required=True)
+    parser_exportsource.add_argument('--format', dest='sourceformat', choices=sorted(sourceformats), default='yaml')
+    parser_exportsource.epilog = _parser_exportsource_help(parser_exportsource)
+
+    # build-source
+    parser_buildsource = packagesubparser.add_parser('build-source',
+                                                     formatter_class=argparse.RawTextHelpFormatter)
+    parser_buildsource.add_argument('--source-dir', type=str, required=True)
+    parser_buildsource.add_argument('--output-file', type=str)
+    parser_buildsource.add_argument('--schema-file', type=str)
+    parser_buildsource.add_argument('--format', dest='sourceformat', choices=sorted(sourceformats), default='yaml')
+    parser_buildsource.epilog = _parser_buildsource_help(parser_buildsource)
+
+    # publish-source
+    parser_publishsource = packagesubparser.add_parser('publish-source',
+                                                       formatter_class=argparse.RawTextHelpFormatter)
+    parser_publishsource.add_argument('--source-dir', type=str, required=True)
+    parser_publishsource.add_argument('--schema-file', type=str)
+    parser_publishsource.add_argument('--dry-run', action='store_true')
+    parser_publishsource.add_argument('--format', dest='sourceformat', choices=sorted(sourceformats), default='yaml')
+    parser_publishsource.epilog = _parser_publishsource_help(parser_publishsource)
+
     # mark-package-ready
     parser_markpackageready = packagesubparser.add_parser('mark-package-ready',
                                                           formatter_class=argparse.RawTextHelpFormatter)
@@ -1439,6 +1903,15 @@ def _parse_process():
             print('Package is valid.')
             return 0
 
+        if args.command == 'build-source':
+            buildsourcefile(args.source_dir, args.output_file, args.schema_file, args.sourceformat)
+            return 0
+
+        if args.command == 'export-source' and args.packagefile:
+            sourceformats[args.sourceformat].export(readpackagefile(args.packagefile), args.output_dir)
+            print(f'Wrote {args.sourceformat} source to {args.output_dir}.')
+            return 0
+
         if args.command == 'list-profiles':
             print('\n'.join(listprofiles(args.config)))
             return 0
@@ -1463,6 +1936,14 @@ def _parse_process():
             printexport(exportpackage(token, args.packageid), args.output_file)
         elif args.command == 'update-package':
             stored = updatepackage(token, args.packageid, args.packagefile, args.schema_file, args.dry_run)
+            if stored is not None:
+                printpackagestatus(stored)
+        elif args.command == 'export-source':
+            sourceformats[args.sourceformat].export(exportpackage(token, args.packageid), args.output_dir,
+                                                    args.packageid)
+            print(f'Wrote {args.sourceformat} source to {args.output_dir}.')
+        elif args.command == 'publish-source':
+            stored = publishsource(token, args.source_dir, args.schema_file, args.dry_run, args.sourceformat)
             if stored is not None:
                 printpackagestatus(stored)
         elif args.command == 'mark-package-ready':

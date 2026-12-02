@@ -116,29 +116,30 @@ Package files can contain a raw export or the API envelope with `package.export`
 `validate-package` reports schema errors with dotted field paths, duplicate group and challenge IDs, and pointer targets that are missing or point to another pointer.
 Invalid input returns exit status 1; valid input returns 0.
 
-### Downloading the schema
+### Package schema
 
-To validate a package (for example, after making local changes to the JSON) users can use the `validate-package` command.
-In order to validate, you will need to download the Ranges.io Author Schema document.
+Validation uses the package JSON Schema bundled with riocli in `riocli_schema/package.schema.v2.json`, a copy of <https://ranges.io/schema/package.schema.v2.json>.
+It is installed with riocli, so `validate-package`, `update-package`, `build-source`, and `publish-source` need no schema argument.
+A riocli release that changes the bundled copy updates validation for everyone who installs it.
 
-Authors can sign in at the [Ranges.io Development page](https://ranges.io/development) to download the Author Schema.
+To validate against another copy (for example, a schema Ranges.io published after this riocli release), pass `--schema-file FILE`.
 Use `package.schema.v2.json`, not the OpenAPI document, `package.openapi.json`.
-
-Without `--schema-file`, validation reads `schema/package.schema.v2.json` beside `riocli.py`, regardless of the working directory.
-That fallback suits a clone of the repository; after `uv tool install`, pass `--schema-file`.
-The ignored `schema/` directory can hold a local copy for development and testing.
-An explicit `--schema-file FILE` takes precedence, and relative explicit paths use the working directory.
-An invalid explicit path fails without falling back to another schema.
+An explicit path takes precedence, relative paths use the working directory, and an invalid path fails without falling back to the bundled schema.
 
 ```bash
-riocli validate-package --packagefile package.json \
-    --schema-file /path/to/package.schema.v2.json
-riocli update-package --packageid ID --packagefile package.json \
-    --schema-file /path/to/package.schema.v2.json --dry-run
+riocli validate-package --packagefile package.json
+riocli update-package --packageid ID --packagefile package.json --dry-run
+riocli validate-package --packagefile package.json --schema-file /path/to/package.schema.v2.json
 ```
 
 Both validation and replacement, including dry runs, require a readable, supported schema.
-Commands without a schema-validation step do not require downloaded documentation.
+
+To refresh the bundled copy, download the current schema and run the tests:
+
+```bash
+curl -fsSL https://ranges.io/schema/package.schema.v2.json -o riocli_schema/package.schema.v2.json
+uv run test_riocli.py
+```
 
 ### Replacement and backups
 
@@ -168,6 +169,50 @@ Keep these limits in mind when replacing a package:
 
 Exporting again after each replacement keeps the local file in step with what the server stores.
 
+### Package source
+
+A package export is one large JSON document, which is hard to review in a pull request.
+`export-source` splits a package into a source directory with one file per challenge, and `build-source` assembles it again.
+`publish-source` builds the source and sends it to the service, so a CI job can release a package from a commit or a release.
+`--format` selects the source file format; `yaml`, the default, is the only format so far.
+
+```bash
+riocli export-source --packageid ID --output-dir package
+riocli build-source --source-dir package --output-file package.json
+riocli publish-source --source-dir package --dry-run
+riocli publish-source --source-dir package
+```
+
+`export-source --packagefile FILE` reads a local export instead of the service, and refuses to write into a non-empty directory.
+The YAML source directory has this layout:
+
+```text
+package/
+  package.yaml                 # package settings, dimensions, triggers, and the ordered group list
+  groups/<group>/
+    group.yaml                 # group settings and the ordered challenge list
+    <challenge>.yaml           # one challenge: titles, briefing, answer, hints, debriefs, penalty
+```
+
+- File and directory names are slugs of the challenge and group titles.
+  The `groups` list in `package.yaml` and the `challenges` list in each `group.yaml` set the order.
+  To add a challenge, add its file and its name to the list; to reorder, edit the list.
+  A file that no list names is an error, so a challenge cannot be left out by accident.
+- Group and challenge IDs and server tokens are not stored.
+  `build-source` assigns positional IDs, as the service does, and the service generates tokens.
+- Trigger targets, progressive unlock groups, and `pointsTo` refer to groups and challenges as `ref:group:<group>` and `ref:challenge:<group>/<challenge>`.
+  They follow the content when challenges move, and a reference to a missing file is an error.
+- Multi-line text is written as YAML literal blocks (`|`) with LF line endings, so briefings and hints read as Markdown.
+  `riocli.lineEndings` in `package.yaml` records whether the package used CRLF, and `build-source` restores it.
+- `riocli.packageId` in `package.yaml` names the package that `publish-source` replaces, using the same checks, change summary, and backup as `update-package`.
+  When it is empty, `publish-source` imports a new package and writes the new ID into `package.yaml`; commit that change.
+
+`build-source` and `export-source --packagefile` need no credentials or network access.
+Like `validate-package`, `build-source` and `publish-source` validate the package against the schema.
+Publishing never marks a package ready.
+
+The [Claude Code plugin](#claude-code-plugin) uses these commands to author challenges and release packages.
+
 ### Other commands
 
 ```bash
@@ -192,6 +237,22 @@ riocli get-user-identity
 Import and replacement never mark a package ready implicitly.
 Package deletion remains disabled because the API does not document it.
 
+## Claude Code plugin
+
+The `rangesio` plugin in `plugins/rangesio/` teaches [Claude Code](https://claude.com/claude-code) how to author and release Ranges.io packages with `riocli`.
+Its skill covers the package format, answer modes, hints, penalties, groups and triggers, the YAML source layout, and the release workflow.
+Install it from this repository's plugin marketplace:
+
+```text
+/plugin marketplace add joswr1ght/riocli
+/plugin install rangesio@riocli
+```
+
+To move an existing package into the YAML workflow, ask Claude Code to "onboard my Ranges.io package into a new repository."
+The skill walks through creating a private repository, storing the API key (locally in `~/.rio/credentials`, and in GitHub as the `RIO_API_KEY` environment secret), exporting the package to YAML, adding the release workflows, and confirming a clean dry run before the first release.
+After that, ask it to work on the package, for example "Draft two new challenges for Lab 3."
+`plugins/rangesio/skills/rangesio-package/templates/` holds the GitHub Actions workflows and the repository hooks: one workflow publishes the YAML source when a GitHub release is published, and one runs the hooks on pull requests (build and validate the package, spell check it with typos, and lint the workflows with actionlint and zizmor).
+
 ## Testing
 
 Run the regression suite and style checks:
@@ -202,8 +263,8 @@ flake8 riocli.py test_riocli.py
 ```
 
 Tests use mocked API responses, temporary backup directories, test-owned schemas, and a synthetic package fixture modeled on export shapes.
-The default suite does not require credentials or downloaded documentation.
-An additional fixture check runs when the ignored fallback schema exists or `RIOCLI_TEST_SCHEMA` identifies a downloaded schema; otherwise that check is skipped.
+The default suite does not require credentials or network access.
+It also validates the synthetic fixture against the bundled package schema.
 
 Live write verification should use only a disposable package cloned through the web UI, with a backup taken first.
 The regression suite does not perform live API requests.
