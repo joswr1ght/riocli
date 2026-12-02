@@ -164,7 +164,7 @@ Walk the user through one small change with the normal authoring workflow (see `
 branch, edit a challenge, `build-yaml`, open a pull request, and merge. Then publish a release:
 
 ```bash
-gh release create v2026.12.1 --repo ORG/NAME --title "First release from YAML" --notes "..."
+gh release create vM01.01 --repo ORG/NAME --title vM01.01 --notes "..."
 ```
 
 Check that the run summary lists only the expected `Changed:` paths. Confirm the change in the

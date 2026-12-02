@@ -33,5 +33,6 @@ riocli publish-yaml --source-dir package --schema-file package.schema.v2.json --
 ## Releases
 
 - Branch from `main`, open a pull request, and merge after review.
-- Publish a GitHub release (tag `vYYYY.MM.N`) to update the live package.
+- Publish a GitHub release to update the live package. Tags are `v<course version>.<release>`:
+  `vM01.01`, then `vM01.02` for a fix, and `vN01.01` for the next course version.
 - A new course version gets a new package: empty `riocli.packageId` and a new `name`.

@@ -39,17 +39,23 @@ A package repository publishes its YAML source to Ranges.io from GitHub Actions,
    create and approve pull requests". Without it, a new package is still created and its ID is
    pushed on a `rangesio/package-id-<tag>` branch, but you open the pull request yourself.
 1. Run the workflow manually once to confirm the dry run works.
+1. Protect the default branch: require a pull request and the **Build and validate** check from
+   the validate workflow. A pull request opened by the workflow token (the one that records a new
+   package ID) does not trigger other workflows, so its check never runs. Close and reopen that
+   pull request to run the check, or merge it with an admin bypass.
 
 ## Release
 
 ```bash
 git switch main && git pull
 gh workflow run publish-rangesio-package.yml          # optional dry run
-gh release create v2026.12.1 --title "Package update" --notes "Lab 1 challenges rewritten"
+gh release create vM01.02 --title vM01.02 --notes "Lab 1 challenges rewritten"
 gh run watch "$(gh run list --workflow publish-rangesio-package.yml --limit 1 --json databaseId -q '.[0].databaseId')"
 ```
 
-Use the repository's tag convention. After the run, check the summary: "No differences found"
+Use the repository's tag convention, recorded in its `AGENTS.md`. Tying tags to the
+courseware version reads well: `vM01.01` for the first release of the M01 course's package, then
+`vM01.02` for a fix, and `vN01.01` for the next course version. After the run, check the summary: "No differences found"
 means the package already matched, and a list of `Changed:`, `Added:`, and `Removed:` paths shows
 what was replaced.
 
