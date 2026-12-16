@@ -204,6 +204,8 @@ package/
   They follow the content when challenges move, and a reference to a missing file is an error.
 - Multi-line text is written as YAML literal blocks (`|`) with LF line endings, so briefings and hints read as Markdown.
   `riocli.lineEndings` in `package.yaml` records whether the package used CRLF, and `build-source` restores it.
+  Mixed line endings record `mixed` and are kept per string; strings with CRLF become quoted escapes, which are harder to edit.
+  A source exported before `mixed` existed may say `crlf`; export it again to fix that.
 - `riocli.packageId` in `package.yaml` names the package that `publish-source` replaces, using the same checks, change summary, and backup as `update-package`.
   When it is empty, `publish-source` imports a new package and writes the new ID into `package.yaml`; commit that change.
 

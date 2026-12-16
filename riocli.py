@@ -934,15 +934,19 @@ def exportyaml(package: dict, outputdir: str, packageid: str = '') -> list:
     if root.exists() and any(root.iterdir()):
         raise RiocliError(f'Output directory {outputdir} is not empty; refusing to overwrite it.')
 
-    crlf = []
+    linebreaks = set()
 
-    def tolf(text):
+    def detectlinebreaks(text):
         if '\r\n' in text:
-            crlf.append(text)
-        return text.replace('\r\n', '\n')
+            linebreaks.add('crlf')
+        if '\n' in text.replace('\r\n', ''):
+            linebreaks.add('lf')
+        return text
 
-    package = _maptext(package, tolf)
-    lineendings = 'crlf' if crlf else 'lf'
+    _maptext(package, detectlinebreaks)
+    lineendings = 'mixed' if len(linebreaks) > 1 else next(iter(linebreaks), 'lf')
+    if lineendings == 'crlf':
+        package = _maptext(package, lambda text: text.replace('\r\n', '\n'))
 
     references = {}
     groupslugs = set()
@@ -1019,8 +1023,8 @@ def buildyaml(sourcedir: str):
     packagefile = root / 'package.yaml'
     top = _loadyaml(packagefile)
     settings = top.pop('riocli', None) or {}
-    if not isinstance(settings, dict) or settings.get('lineEndings', 'lf') not in ('lf', 'crlf'):
-        raise RiocliError(f'{packagefile}: riocli.lineEndings must be lf or crlf.')
+    if not isinstance(settings, dict) or settings.get('lineEndings', 'lf') not in ('lf', 'crlf', 'mixed'):
+        raise RiocliError(f'{packagefile}: riocli.lineEndings must be lf or crlf or mixed.')
     groupslugs = _slugs(top, 'groups', packagefile)
     extra = sorted(path.name for path in (root / 'groups').glob('*') if path.is_dir() and path.name not in groupslugs)
     if extra:
@@ -1139,7 +1143,12 @@ def publishsource(token: str, sourcedir: str, schemafile: str = None, dryrun: bo
     except (ValueError, TypeError, KeyError):
         raise RiocliError('A package may have been created, but the response has no package ID. '
                           'Find it with list-packages and add it to riocli.packageId before publishing again.')
-    recorded = handler.setpackageid(sourcedir, packageid)
+    try:
+        recorded = handler.setpackageid(sourcedir, packageid)
+    except (OSError, UnicodeError) as e:
+        raise RiocliError(f'Created package {packageid}, but could not record its ID: {e}. '
+                          'Add this ID to riocli.packageId before publishing again; '
+                          'retrying without it would create another package.')
     print(f'Created package {packageid} and recorded it in {recorded}.')
     return response
 
@@ -1491,10 +1500,10 @@ DESCRIPTION
         assigns positional IDs, as the service does. References to a group or
         challenge become ref:group:<group> and ref:challenge:<group>/<challenge>.
 
-        Multi-line text is written as YAML literal blocks with LF line endings.
-        riocli.lineEndings in package.yaml records whether the package used
-        CRLF, and build-source restores it. With --packageid, riocli.packageId
-        records the package that publish-source replaces.
+        Multi-line text normally uses YAML literal blocks with LF line endings.
+        riocli.lineEndings records the original line endings. Mixed LF and CRLF
+        strings use quoted YAML escapes where needed. With --packageid,
+        riocli.packageId records the package that publish-source replaces.
 
 USAGE
 

@@ -92,5 +92,5 @@ content and answers, so do not paste it into shared places.
 - **Timeouts.** Never retry a PUT or POST that timed out; it may have succeeded. Export the package
   (or list packages, after a POST) to check before trying again.
 - **The web editor writes CRLF.** Text edited in the UI comes back with `\r\n` line endings.
-  `riocli.lineEndings: crlf` in `package.yaml` keeps builds consistent with that.
+  `riocli.lineEndings` in `package.yaml` keeps builds consistent with that.
 - **The web UI cannot import over an existing package.** Use `publish-source` or `update-package`.

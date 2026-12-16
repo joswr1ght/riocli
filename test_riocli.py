@@ -860,6 +860,13 @@ class ValidationTests(unittest.TestCase):
         self.assertIn('stories', package)
         self.assertIn('parameters', package)
 
+    def test_bundled_schema_accepts_periods_in_custom_tags(self):
+        repository = pathlib.Path(riocli.__file__).resolve().parent
+        package = json.loads((repository / 'tests' / 'fixtures' / 'package.json').read_text(encoding='utf-8'))
+        package['groups'][0]['challenges'][0]['customTags'] = ['version:1.2.3']
+        self.packagefile.write_text(json.dumps(package), encoding='utf-8')
+        self.assertEqual(riocli.validatepackage(str(self.packagefile)), package)
+
 
 class UpdateTests(unittest.TestCase):
     def setUp(self):
@@ -1178,6 +1185,14 @@ class YamlSourceTests(unittest.TestCase):
         self.assertEqual(settings['lineEndings'], 'lf')
         self.assertEqual(package['groups'][0]['challenges'][0]['briefing'], 'One\nTwo')
 
+    def test_mixed_line_endings_round_trip(self):
+        self.package['notes'] = 'LF\ntext'
+        self.package['groups'][0]['challenges'][0]['briefing'] = 'CRLF\r\nthen LF\nend'
+        self.export()
+        package, settings = riocli.buildyaml(str(self.source))
+        self.assertEqual(settings['lineEndings'], 'mixed')
+        self.assertEqual(package, self.expected())
+
     def test_answer_equal_to_an_id_is_not_a_reference(self):
         self.export()
         challenge = self.source / 'groups' / 'first-group' / 'lab-1-1-find-it.yaml'
@@ -1284,6 +1299,28 @@ class YamlSourceTests(unittest.TestCase):
         after = (self.source / 'package.yaml').read_text(encoding='utf-8')
         self.assertEqual(after, before.replace("packageId: ''", "packageId: 'new-uuid'"))
         self.assertEqual(riocli.buildyaml(str(self.source))[1]['packageId'], 'new-uuid')
+
+    def test_publish_reports_id_when_recording_fails(self):
+        riocli.exportyaml(copy.deepcopy(self.package), str(self.source))
+        body = json.dumps({'package': {'id': 'new-uuid', 'status': 'draft'}})
+        with patch.object(requests, 'request', return_value=response(body)), \
+                patch.object(pathlib.Path, 'write_text', side_effect=PermissionError('read only')):
+            with self.assertRaises(riocli.RiocliError) as error:
+                riocli.publishsource('token', str(self.source), str(self.schemafile))
+        self.assertIn('Created package new-uuid', str(error.exception))
+        self.assertIn('before publishing again', str(error.exception))
+        self.assertIn('create another package', str(error.exception))
+
+    def test_publish_reports_missing_id_line_once(self):
+        riocli.exportyaml(copy.deepcopy(self.package), str(self.source))
+        packagefile = self.source / 'package.yaml'
+        packagefile.write_text(packagefile.read_text(encoding='utf-8').replace("  packageId: ''\n", ''),
+                               encoding='utf-8')
+        body = json.dumps({'package': {'id': 'new-uuid', 'status': 'draft'}})
+        with patch.object(requests, 'request', return_value=response(body)):
+            with self.assertRaises(riocli.RiocliError) as error:
+                riocli.publishsource('token', str(self.source), str(self.schemafile))
+        self.assertEqual(str(error.exception).count('Created package new-uuid'), 1)
 
     def test_publish_dry_run_without_id_sends_nothing(self):
         riocli.exportyaml(copy.deepcopy(self.package), str(self.source))

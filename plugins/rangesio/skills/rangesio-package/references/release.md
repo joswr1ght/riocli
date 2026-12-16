@@ -9,7 +9,7 @@ A package repository publishes its YAML source to Ranges.io from GitHub Actions,
     changed field paths (never answer values), and the run uploads a backup of the previous
     package as an artifact.
   - If `riocli.packageId` is empty, it creates a new package (status `draft`) and opens a pull
-    request that records the new ID. Merge it, or the next release creates another package.
+    request that records the new ID. Later releases stop until it is merged.
 - **Running the workflow manually** (`workflow_dispatch`) performs a dry run: it builds,
   validates, and lists the changes against the live package without writing anything.
 - Neither path marks the package ready. Run `riocli mark-package-ready --packageid ID` when the
@@ -71,6 +71,9 @@ scheduled on the old one are untouched:
 
 ## Recover
 
+- A release that creates a package first uploads a `rangesio-publish-started.txt` asset, and a
+  rerun stops if it exists. Check the run logs and `riocli list-packages` before deleting the asset
+  to retry. If the package was created, record its ID in the source and publish a new release.
 - A failed publish leaves the live package unchanged unless the log says the PUT was sent. If it
   says the package was replaced but verification failed, export the package before trying again.
 - To roll back, publish a release from the previous tag, or restore a backup with

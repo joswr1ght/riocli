@@ -32,7 +32,7 @@ package/
 ```yaml
 riocli:
   packageId: 0b6f...         # package that publish-source replaces; empty means create a new one
-  lineEndings: crlf          # crlf or lf; build-source converts text back to this
+  lineEndings: crlf          # crlf, lf, or mixed
 groups:
 - getting-started            # directory names under groups/, in package order
 - web-application
@@ -89,6 +89,9 @@ hints:
   paragraph can render as a hard break. Quote
   single-line values that YAML would otherwise read as another type: `'3'`, `'yes'`, `'@team'`,
   `'null'`. An `Integer` answer value must be an unquoted number.
+  When an export mixes LF and CRLF, `lineEndings: mixed` keeps each string's line endings, and
+  strings with CRLF are written as quoted escapes, which are harder to edit. A source exported
+  before `mixed` existed may say `crlf`; export it again to fix that.
 - **IDs.** Group and challenge files carry no `id` or `token`. `build-source` numbers groups
   `package_1_group_N` and challenges `package_1_group_N_challenge_M` by position, which is also what
   the service does on import, and the service generates tokens. Other IDs (dimensions, triggers,
