@@ -1,0 +1,37 @@
+# Runs the repository hooks in .pre-commit-config.yaml: builds and validates the package, spell
+# checks it, and lints the workflows. Needs no API key.
+name: Validate package
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  # prek release that runs the hooks. Pin an exact version.
+  PREK_VERSION: 0.5.11
+  # A riocli commit that includes build-source. Keep in step with publish-rangesio-package.yml.
+  RIOCLI_REF: RIOCLI_COMMIT_SHA
+
+jobs:
+  validate:
+    name: Build and validate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+
+      - name: Install riocli
+        run: uv tool install "git+https://github.com/joswr1ght/riocli@${RIOCLI_REF}"
+
+      - name: Install prek
+        run: uv tool install "prek==${PREK_VERSION}"
+
+      - name: Run the repository hooks
+        run: prek run --all-files --show-diff-on-failure

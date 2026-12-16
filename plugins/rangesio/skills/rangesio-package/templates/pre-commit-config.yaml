@@ -1,0 +1,38 @@
+# Checks for a Ranges.io package repository. Run `prek install` once per clone; the validate
+# workflow runs the same hooks on every pull request.
+repos:
+  - repo: local
+    hooks:
+      - id: build-package
+        name: Build and validate the Ranges.io package
+        entry: riocli build-source --source-dir package --output-file /dev/null
+        language: system
+        files: ^package/
+        pass_filenames: false
+
+  # Do not add trailing-whitespace or mixed-line-ending for package/: trailing spaces in briefings
+  # and hints are Markdown line breaks, and changing them changes what players see.
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c  # frozen: v6.0.0
+    hooks:
+      - id: check-merge-conflict
+        args: [--assume-in-merge]
+      - id: check-added-large-files
+
+  # Spelling in everything players and reviewers read. Allow intended words in _typos.toml.
+  - repo: https://github.com/crate-ci/typos
+    rev: 276087d9a4f06398b3e04825487805e2d7375888  # frozen: v1.52.2
+    hooks:
+      - id: typos
+        args: [--force-exclude]  # report only; never rewrite challenge text
+        files: ^(package/|drafts/|AGENTS\.md$|README\.md$)
+
+  - repo: https://github.com/rhysd/actionlint
+    rev: 914e7df21a07ef503a81201c76d2b11c789d3fca  # frozen: v1.7.12
+    hooks:
+      - id: actionlint
+
+  - repo: https://github.com/zizmorcore/zizmor-pre-commit
+    rev: c7d31dc612dffdd4d3b2f2b88b9660d3ab057ee8  # frozen: v1.33.1
+    hooks:
+      - id: zizmor

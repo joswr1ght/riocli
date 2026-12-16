@@ -1,0 +1,5 @@
+# typos configuration (https://github.com/crate-ci/typos). Copy to _typos.toml at the repository
+# root. List words that are spelled on purpose: product names, abbreviations, and answers.
+[default.extend-words]
+packageid = "packageid"  # riocli --packageid
+# AKS = "AKS"

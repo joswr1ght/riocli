@@ -1,0 +1,12 @@
+{
+  "name": "rangesio",
+  "version": "0.1.0",
+  "description": "Author, review, and release Ranges.io CTF packages with riocli",
+  "author": {
+    "name": "Eric Johnson"
+  },
+  "homepage": "https://github.com/joswr1ght/riocli",
+  "repository": "https://github.com/joswr1ght/riocli",
+  "license": "GPL-3.0-or-later",
+  "keywords": ["ranges.io", "ctf", "riocli"]
+}

@@ -1,0 +1,16 @@
+{
+  "name": "riocli",
+  "owner": {
+    "name": "Joshua Wright"
+  },
+  "metadata": {
+    "description": "Claude Code plugins for authoring and releasing Ranges.io packages with riocli"
+  },
+  "plugins": [
+    {
+      "name": "rangesio",
+      "source": "./plugins/rangesio",
+      "description": "Author, review, and release Ranges.io CTF packages: challenge drafting rules, the package format, the YAML source layout, the Package API, and a GitHub Actions release workflow"
+    }
+  ]
+}

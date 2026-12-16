@@ -1,0 +1,6 @@
+.env
+*.pem
+/build/
+/package.json
+/package_export*.json
+.DS_Store
