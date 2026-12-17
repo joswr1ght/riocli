@@ -25,6 +25,7 @@ from referencing import Registry
 from referencing.exceptions import NoSuchResource, Unresolvable
 
 
+__version__ = '1.0.0'
 apiurl = 'https://ranges.io/api/v1'
 apipackage = '/package'
 credentialfiledefault = pathlib.Path.home() / '.rio' / 'credentials'
@@ -1321,6 +1322,10 @@ OPTIONS
 
        Write each API request and response to stderr.
 
+       --version (boolean)
+
+       Print the riocli version and exit.
+
 AVAILABLE SERVICES
 
        o add-debrief-hints
@@ -1772,6 +1777,7 @@ def _parse_process():
     parser.add_argument('-c', '--config', type=str)
     parser.add_argument('--profile', type=str)
     parser.add_argument('--debug', action='store_true')
+    parser.add_argument('--version', action='version', version=f'riocli {__version__}')
     # TODO
     # parser.add_argument('-u','--endpoint-url', type=str, nargs='?', const=apiserver)
     parser.set_defaults(config=credentialfiledefault)

@@ -292,6 +292,12 @@ class CliTests(unittest.TestCase):
                 self.assertNotIn('TODO', stdout)
                 self.assertEqual(stderr, '')
 
+    def test_version(self):
+        status, stdout, stderr = self.runcommand(['--version'])
+        self.assertEqual(status, 0)
+        self.assertEqual(stdout, f'riocli {riocli.__version__}\n')
+        self.assertEqual(stderr, '')
+
     def test_usage_errors(self):
         cases = [([], 'required: command'), (['--config', 'unused'], 'required: command'),
                  (['bogus'], 'invalid choice'), (['get-package'], 'required: -p/--packageid')]
