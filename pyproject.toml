@@ -1,6 +1,6 @@
 [project]
 name = "riocli"
-version = "0.1.0"
+version = "1.0.0"
 description = "Manage Ranges.io packages from the command line"
 readme = "README.md"
 license = "GPL-3.0-or-later"
