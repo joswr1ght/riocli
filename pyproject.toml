@@ -1,6 +1,6 @@
 [project]
 name = "riocli"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Manage Ranges.io packages from the command line"
 readme = "README.md"
 license = "GPL-3.0-or-later"
@@ -21,6 +21,9 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools]
 py-modules = ["riocli"]
 packages = ["riocli_schema"]
+
+[tool.setuptools.dynamic]
+version = {attr = "riocli.__version__"}
 
 [tool.setuptools.package-data]
 riocli_schema = ["package.schema.v2.json"]

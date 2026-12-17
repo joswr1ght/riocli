@@ -89,9 +89,11 @@ Keep those dependencies in step with `pyproject.toml`.
 riocli help
 riocli update-package help
 riocli --debug get-package --packageid ID
+riocli --version
 ```
 
 * `--debug` writes API requests and responses to stderr.
+* `--version` prints the installed riocli version.
 * `list-packages` retrieves every page automatically, requesting up to 1000 packages per page.
   It lists only packages authored by the token's user; other members' packages and snapshots are excluded.
 * `--detail` adds each package's status, challenge, snapshot, and events-run counts, and its created and updated times.

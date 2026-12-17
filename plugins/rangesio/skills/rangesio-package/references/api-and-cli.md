@@ -8,8 +8,9 @@ uv tool install --reinstall --no-cache /path/to/riocli            # a local chec
 ```
 
 A local checkout must use `--reinstall --no-cache`. Without them, uv reuses its cached build of
-the same version number, and the installed `riocli` silently runs older code. To check what is
-installed, run `riocli help` and look for the commands you expect.
+the same version number, and the installed `riocli` silently runs older code. `riocli --version`
+prints the installed release, but two builds of the same release print the same version, so after a
+local install also run `riocli help` and look for the commands you expect.
 
 ## Credentials
 
