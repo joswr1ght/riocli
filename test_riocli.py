@@ -290,6 +290,15 @@ class CliTests(unittest.TestCase):
         self.assertEqual(stderr, '')
         self.assertEqual(stdout, 'Package ID: new-id\nName: Example\nStatus: draft\n')
 
+    def test_add_debrief_hints_prints_summary(self):
+        body = json.dumps({'package': {'id': 'example', 'name': 'Example', 'status': 'ready'}})
+        with patch.object(riocli, 'adddebriefhints', return_value=body) as add:
+            status, stdout, stderr = self.runcommand(['add-debrief-hints', '-p', 'example'])
+        add.assert_called_once_with('token', 'example')
+        self.assertEqual(status, 0)
+        self.assertEqual(stderr, '')
+        self.assertEqual(stdout, 'Package ID: example\nName: Example\nStatus: ready\n')
+
     def test_add_package_malformed_response(self):
         fixture = str(pathlib.Path(__file__).parent / 'tests' / 'fixtures' / 'package.json')
         for body in ['{}', '{"package": null}', '{"package": {"id": "new-id"}}']:

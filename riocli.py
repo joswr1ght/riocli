@@ -1945,7 +1945,7 @@ def _parse_process():
         token = readcredentials(args.config, args.profile or os.environ.get('RIO_PROFILE') or 'default')
 
         if args.command == 'add-debrief-hints':
-            print(adddebriefhints(token, args.packageid))
+            printpackagesummary(adddebriefhints(token, args.packageid))
         elif args.command == 'add-package':
             printpackagesummary(addpackage(token, args.packagefile))
         elif args.command == 'list-packages':
