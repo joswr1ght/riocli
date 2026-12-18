@@ -1330,7 +1330,7 @@ class YamlSourceTests(unittest.TestCase):
     def test_publish_creates_and_records_a_new_package(self):
         riocli.exportyaml(copy.deepcopy(self.package), str(self.source))
         before = (self.source / 'package.yaml').read_text(encoding='utf-8')
-        body = json.dumps({'package': {'id': 'new-uuid', 'status': 'draft'}})
+        body = json.dumps({'package': {'id': 'new-uuid', 'name': 'Example', 'status': 'draft'}})
         with patch.object(requests, 'request', return_value=response(body)) as request, \
                 contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(riocli.publishsource('token', str(self.source), str(self.schemafile)), body)
@@ -1342,7 +1342,7 @@ class YamlSourceTests(unittest.TestCase):
 
     def test_publish_reports_id_when_recording_fails(self):
         riocli.exportyaml(copy.deepcopy(self.package), str(self.source))
-        body = json.dumps({'package': {'id': 'new-uuid', 'status': 'draft'}})
+        body = json.dumps({'package': {'id': 'new-uuid', 'name': 'Example', 'status': 'draft'}})
         with patch.object(requests, 'request', return_value=response(body)), \
                 patch.object(pathlib.Path, 'write_text', side_effect=PermissionError('read only')):
             with self.assertRaises(riocli.RiocliError) as error:
@@ -1356,7 +1356,7 @@ class YamlSourceTests(unittest.TestCase):
         packagefile = self.source / 'package.yaml'
         packagefile.write_text(packagefile.read_text(encoding='utf-8').replace("  packageId: ''\n", ''),
                                encoding='utf-8')
-        body = json.dumps({'package': {'id': 'new-uuid', 'status': 'draft'}})
+        body = json.dumps({'package': {'id': 'new-uuid', 'name': 'Example', 'status': 'draft'}})
         with patch.object(requests, 'request', return_value=response(body)):
             with self.assertRaises(riocli.RiocliError) as error:
                 riocli.publishsource('token', str(self.source), str(self.schemafile))
