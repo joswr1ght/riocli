@@ -280,6 +280,25 @@ class CliTests(unittest.TestCase):
                 else:
                     self.assertEqual(stdout.strip(), expected)
 
+    def test_add_package_prints_summary(self):
+        fixture = str(pathlib.Path(__file__).parent / 'tests' / 'fixtures' / 'package.json')
+        body = json.dumps({'request': {'requester': {'email': 'author@example.com'}},
+                           'package': {'id': 'new-id', 'name': 'Example', 'status': 'draft',
+                                       'author': {'email': 'author@example.com'}}})
+        status, stdout, stderr = self.runcommand(['add-package', '-f', fixture], body)
+        self.assertEqual(status, 0)
+        self.assertEqual(stderr, '')
+        self.assertEqual(stdout, 'Package ID: new-id\nName: Example\nStatus: draft\n')
+
+    def test_add_package_malformed_response(self):
+        fixture = str(pathlib.Path(__file__).parent / 'tests' / 'fixtures' / 'package.json')
+        for body in ['{}', '{"package": null}', '{"package": {"id": "new-id"}}']:
+            with self.subTest(body=body):
+                status, stdout, stderr = self.runcommand(['add-package', '-f', fixture], body)
+                self.assertEqual(status, 1)
+                self.assertEqual(stdout, '')
+                self.assertIn('missing package ID, name, or status', stderr)
+
     def test_help(self):
         for arguments in [['help'], ['--help'], ['-c', 'unused', 'help'], ['list-permissions', 'help'],
                           ['get-package', 'help'], ['get-user-identity', '--help'],

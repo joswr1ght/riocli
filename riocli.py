@@ -1171,6 +1171,17 @@ def printpackagestatus(response: str) -> None:
     print(f'Package status: {status}')
 
 
+def printpackagesummary(response: str) -> None:
+    """Print the ID, name, and status from a package summary response."""
+    try:
+        package = json.loads(response)['package']
+        fields = [('Package ID', package['id']), ('Name', package['name']), ('Status', package['status'])]
+    except (ValueError, TypeError, KeyError):
+        raise RiocliError('Invalid package response (missing package ID, name, or status).')
+    for label, value in fields:
+        print(f'{label}: {value}')
+
+
 def printpackage(package: str) -> None:
     """Print the packages returned by getpackage() as pretty JSON
 
@@ -1936,7 +1947,7 @@ def _parse_process():
         if args.command == 'add-debrief-hints':
             print(adddebriefhints(token, args.packageid))
         elif args.command == 'add-package':
-            print(addpackage(token, args.packagefile))
+            printpackagesummary(addpackage(token, args.packagefile))
         elif args.command == 'list-packages':
             printpackagelist(getpackagelist(token, args.order_by, args.order_direction), args.detail)
         elif args.command == 'list-files':
