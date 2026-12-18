@@ -368,10 +368,11 @@ class CliTests(unittest.TestCase):
             ['export-package', '-p', 'example'], '{"package": {"export": {"groups": []}}}')
         self.assertEqual((status, stderr), (0, ''))
         self.assertEqual(json.loads(stdout), {'groups': []})
-        status, stdout, stderr = self.runcommand(
-            ['mark-package-ready', '-p', 'example'], '{"package": {"status": "ready"}}')
-        self.assertEqual((status, stdout, stderr), (0, 'Package status: ready\n', ''))
-        with patch.object(riocli, 'updatepackage', return_value='{"package": {"status": "draft"}}') as update:
+        ready = '{"package": {"id": "example", "name": "Example", "status": "ready"}}'
+        status, stdout, stderr = self.runcommand(['mark-package-ready', '-p', 'example'], ready)
+        self.assertEqual((status, stdout, stderr), (0, 'Package ID: example\nName: Example\nStatus: ready\n', ''))
+        stored = '{"package": {"id": "example", "name": "Example", "status": "draft"}}'
+        with patch.object(riocli, 'updatepackage', return_value=stored) as update:
             status, stdout, stderr = self.runcommand(['update-package', '-p', 'example', '-f', 'local.json',
                                                      '--schema-file', 'schema.json', '--dry-run'])
         self.assertEqual((status, stderr), (0, ''))
@@ -554,8 +555,8 @@ class ExportReadyTests(unittest.TestCase):
     def test_ready_reports_status(self):
         stdout = io.StringIO()
         with contextlib.redirect_stdout(stdout):
-            riocli.printpackagestatus('{"package": {"status": "ready"}}')
-        self.assertEqual(stdout.getvalue(), 'Package status: ready\n')
+            riocli.printpackagesummary('{"package": {"id": "example", "name": "Example", "status": "ready"}}')
+        self.assertEqual(stdout.getvalue(), 'Package ID: example\nName: Example\nStatus: ready\n')
 
     def test_ready_passes_through_snapshot_error(self):
         body = json.dumps({'errors': [{'code': 'PKGSNAPSHOT', 'detail': 'Snapshots cannot be marked ready'}]})
@@ -565,10 +566,15 @@ class ExportReadyTests(unittest.TestCase):
                 riocli.markpackageready('token', 'example')
 
     def test_invalid_status_response(self):
-        for body in ['', '{}', 'null', '{"package": null}', '{"package": {"status": null}}']:
+        valid = {'id': 'example', 'name': 'Example', 'status': 'ready'}
+        bodies = ['', '{}', 'null', '{"package": null}']
+        for field in valid:
+            for value in [None, '', 1]:
+                bodies.append(json.dumps({'package': {**valid, field: value}}))
+        for body in bodies:
             with self.subTest(body=body):
-                with self.assertRaisesRegex(riocli.RiocliError, 'missing package status'):
-                    riocli.printpackagestatus(body)
+                with self.assertRaisesRegex(riocli.RiocliError, 'missing package ID, name, or status'):
+                    riocli.printpackagesummary(body)
 
 
 class AnswerModeTests(unittest.TestCase):

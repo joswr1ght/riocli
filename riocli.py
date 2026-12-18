@@ -1159,24 +1159,14 @@ def markpackageready(token: str, uuid: str) -> str:
     return _request('MarkPackageReady', 'PATCH', f'{apipackage}/{uuid}/ready', token)
 
 
-def printpackagestatus(response: str) -> None:
-    """Print the status from a package summary or full package response."""
-    try:
-        package = json.loads(response)['package']
-        status = package['status']
-    except (ValueError, TypeError, KeyError):
-        raise RiocliError('Invalid package response (missing package status).')
-    if not isinstance(status, str) or not status:
-        raise RiocliError('Invalid package response (missing package status).')
-    print(f'Package status: {status}')
-
-
 def printpackagesummary(response: str) -> None:
-    """Print the ID, name, and status from a package summary response."""
+    """Print the ID, name, and status from a package summary or full package response."""
     try:
         package = json.loads(response)['package']
         fields = [('Package ID', package['id']), ('Name', package['name']), ('Status', package['status'])]
     except (ValueError, TypeError, KeyError):
+        fields = None
+    if not fields or not all(isinstance(value, str) and value for _, value in fields):
         raise RiocliError('Invalid package response (missing package ID, name, or status).')
     for label, value in fields:
         print(f'{label}: {value}')
@@ -1963,7 +1953,7 @@ def _parse_process():
         elif args.command == 'update-package':
             stored = updatepackage(token, args.packageid, args.packagefile, args.schema_file, args.dry_run)
             if stored is not None:
-                printpackagestatus(stored)
+                printpackagesummary(stored)
         elif args.command == 'export-source':
             sourceformats[args.sourceformat].export(exportpackage(token, args.packageid), args.output_dir,
                                                     args.packageid)
@@ -1971,9 +1961,9 @@ def _parse_process():
         elif args.command == 'publish-source':
             stored = publishsource(token, args.source_dir, args.schema_file, args.dry_run, args.sourceformat)
             if stored is not None:
-                printpackagestatus(stored)
+                printpackagesummary(stored)
         elif args.command == 'mark-package-ready':
-            printpackagestatus(markpackageready(token, args.packageid))
+            printpackagesummary(markpackageready(token, args.packageid))
         elif args.command == 'delete-debriefs':
             deletedebriefs(token, args.packageid)
         elif args.command == 'delete-package':
