@@ -280,6 +280,34 @@ class CliTests(unittest.TestCase):
                 else:
                     self.assertEqual(stdout.strip(), expected)
 
+    def test_add_package_prints_summary(self):
+        fixture = str(pathlib.Path(__file__).parent / 'tests' / 'fixtures' / 'package.json')
+        body = json.dumps({'request': {'requester': {'email': 'author@example.com'}},
+                           'package': {'id': 'new-id', 'name': 'Example', 'status': 'draft',
+                                       'author': {'email': 'author@example.com'}}})
+        status, stdout, stderr = self.runcommand(['add-package', '-f', fixture], body)
+        self.assertEqual(status, 0)
+        self.assertEqual(stderr, '')
+        self.assertEqual(stdout, 'Package ID: new-id\nName: Example\nStatus: draft\n')
+
+    def test_add_debrief_hints_prints_summary(self):
+        body = json.dumps({'package': {'id': 'example', 'name': 'Example', 'status': 'ready'}})
+        with patch.object(riocli, 'adddebriefhints', return_value=body) as add:
+            status, stdout, stderr = self.runcommand(['add-debrief-hints', '-p', 'example'])
+        add.assert_called_once_with('token', 'example')
+        self.assertEqual(status, 0)
+        self.assertEqual(stderr, '')
+        self.assertEqual(stdout, 'Package ID: example\nName: Example\nStatus: ready\n')
+
+    def test_add_package_malformed_response(self):
+        fixture = str(pathlib.Path(__file__).parent / 'tests' / 'fixtures' / 'package.json')
+        for body in ['{}', '{"package": null}', '{"package": {"id": "new-id"}}']:
+            with self.subTest(body=body):
+                status, stdout, stderr = self.runcommand(['add-package', '-f', fixture], body)
+                self.assertEqual(status, 1)
+                self.assertEqual(stdout, '')
+                self.assertIn('missing package ID, name, or status', stderr)
+
     def test_help(self):
         for arguments in [['help'], ['--help'], ['-c', 'unused', 'help'], ['list-permissions', 'help'],
                           ['get-package', 'help'], ['get-user-identity', '--help'],
@@ -340,10 +368,11 @@ class CliTests(unittest.TestCase):
             ['export-package', '-p', 'example'], '{"package": {"export": {"groups": []}}}')
         self.assertEqual((status, stderr), (0, ''))
         self.assertEqual(json.loads(stdout), {'groups': []})
-        status, stdout, stderr = self.runcommand(
-            ['mark-package-ready', '-p', 'example'], '{"package": {"status": "ready"}}')
-        self.assertEqual((status, stdout, stderr), (0, 'Package status: ready\n', ''))
-        with patch.object(riocli, 'updatepackage', return_value='{"package": {"status": "draft"}}') as update:
+        ready = '{"package": {"id": "example", "name": "Example", "status": "ready"}}'
+        status, stdout, stderr = self.runcommand(['mark-package-ready', '-p', 'example'], ready)
+        self.assertEqual((status, stdout, stderr), (0, 'Package ID: example\nName: Example\nStatus: ready\n', ''))
+        stored = '{"package": {"id": "example", "name": "Example", "status": "draft"}}'
+        with patch.object(riocli, 'updatepackage', return_value=stored) as update:
             status, stdout, stderr = self.runcommand(['update-package', '-p', 'example', '-f', 'local.json',
                                                      '--schema-file', 'schema.json', '--dry-run'])
         self.assertEqual((status, stderr), (0, ''))
@@ -526,8 +555,8 @@ class ExportReadyTests(unittest.TestCase):
     def test_ready_reports_status(self):
         stdout = io.StringIO()
         with contextlib.redirect_stdout(stdout):
-            riocli.printpackagestatus('{"package": {"status": "ready"}}')
-        self.assertEqual(stdout.getvalue(), 'Package status: ready\n')
+            riocli.printpackagesummary('{"package": {"id": "example", "name": "Example", "status": "ready"}}')
+        self.assertEqual(stdout.getvalue(), 'Package ID: example\nName: Example\nStatus: ready\n')
 
     def test_ready_passes_through_snapshot_error(self):
         body = json.dumps({'errors': [{'code': 'PKGSNAPSHOT', 'detail': 'Snapshots cannot be marked ready'}]})
@@ -537,10 +566,15 @@ class ExportReadyTests(unittest.TestCase):
                 riocli.markpackageready('token', 'example')
 
     def test_invalid_status_response(self):
-        for body in ['', '{}', 'null', '{"package": null}', '{"package": {"status": null}}']:
+        valid = {'id': 'example', 'name': 'Example', 'status': 'ready'}
+        bodies = ['', '{}', 'null', '{"package": null}']
+        for field in valid:
+            for value in [None, '', 1]:
+                bodies.append(json.dumps({'package': {**valid, field: value}}))
+        for body in bodies:
             with self.subTest(body=body):
-                with self.assertRaisesRegex(riocli.RiocliError, 'missing package status'):
-                    riocli.printpackagestatus(body)
+                with self.assertRaisesRegex(riocli.RiocliError, 'missing package ID, name, or status'):
+                    riocli.printpackagesummary(body)
 
 
 class AnswerModeTests(unittest.TestCase):
@@ -1296,7 +1330,7 @@ class YamlSourceTests(unittest.TestCase):
     def test_publish_creates_and_records_a_new_package(self):
         riocli.exportyaml(copy.deepcopy(self.package), str(self.source))
         before = (self.source / 'package.yaml').read_text(encoding='utf-8')
-        body = json.dumps({'package': {'id': 'new-uuid', 'status': 'draft'}})
+        body = json.dumps({'package': {'id': 'new-uuid', 'name': 'Example', 'status': 'draft'}})
         with patch.object(requests, 'request', return_value=response(body)) as request, \
                 contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(riocli.publishsource('token', str(self.source), str(self.schemafile)), body)
@@ -1308,7 +1342,7 @@ class YamlSourceTests(unittest.TestCase):
 
     def test_publish_reports_id_when_recording_fails(self):
         riocli.exportyaml(copy.deepcopy(self.package), str(self.source))
-        body = json.dumps({'package': {'id': 'new-uuid', 'status': 'draft'}})
+        body = json.dumps({'package': {'id': 'new-uuid', 'name': 'Example', 'status': 'draft'}})
         with patch.object(requests, 'request', return_value=response(body)), \
                 patch.object(pathlib.Path, 'write_text', side_effect=PermissionError('read only')):
             with self.assertRaises(riocli.RiocliError) as error:
@@ -1322,7 +1356,7 @@ class YamlSourceTests(unittest.TestCase):
         packagefile = self.source / 'package.yaml'
         packagefile.write_text(packagefile.read_text(encoding='utf-8').replace("  packageId: ''\n", ''),
                                encoding='utf-8')
-        body = json.dumps({'package': {'id': 'new-uuid', 'status': 'draft'}})
+        body = json.dumps({'package': {'id': 'new-uuid', 'name': 'Example', 'status': 'draft'}})
         with patch.object(requests, 'request', return_value=response(body)):
             with self.assertRaises(riocli.RiocliError) as error:
                 riocli.publishsource('token', str(self.source), str(self.schemafile))
